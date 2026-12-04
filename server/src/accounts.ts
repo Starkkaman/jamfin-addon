@@ -10,7 +10,8 @@
 import type { EventEmitter } from 'node:events';
 import type { HaAuthUser, HaState } from './ha-types.js';
 import { HaError } from './ha.js';
-import { featuresOf, tvState, type JamfinTv } from './jamfin.js';
+import { featuresOf, type JamfinTv } from './jamfin.js';
+import { tvState } from './tv-state.js';
 import { JellyfinError, type JellyfinSession, type Jellyfin, type JfAuthResult } from './jellyfin.js';
 import { log } from './log.js';
 import type { AccountErrorCode, AccountList, AccountListEntry, AccountProgressMessage, AccountStatus, GuestStatus, LinkMethod, ServerMessage } from './protocol.js';

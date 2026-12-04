@@ -1,16 +1,19 @@
 // Browser websocket hub (/api/ws). One connection per browser, each tied to the HA user of its upgrade request.
 // On connect: hello (version, user, TVs, features) and the chosen TV's state; afterwards TV state is pushed when
-// its HA entities change (deduplicated per browser). Commands: tv.select, tv.command (play/pause/seek passthrough),
-// movienight.joinUrl (only to the asking browser), account.* (accounts.ts); everything else is a stub until task 3.
+// its HA entities change (throttled to ≤ 4/s, deduplicated per browser). Commands: tv.select; tv.* (TvControl,
+// tv.ts) and night.* (MovieNight, movienight.ts; night.join's URL only to the asking browser); account.* (accounts.ts); the rest are stubs.
 import type { WebSocket } from 'ws';
 import { HaError, type HaState } from './ha.js';
-import { featuresOf, joinUrlOf, tvState, tvSummary, type JamfinTv } from './jamfin.js';
+import { featuresOf, tvSummary, type JamfinTv } from './jamfin.js';
 import { log } from './log.js';
-import type { HelloUser, ServerMessage, TvCommand } from './protocol.js';
+import { MovieNight } from './movienight.js';
+import type { HelloUser, ServerMessage } from './protocol.js';
 import type { AccountContext, AccountReply } from './accounts.js';
 import type { Store } from './store.js';
 import { displayNameOf, type HaUser, type HaUsers } from './user.js';
 import { VERSION } from './version.js';
+import { TvCommandError, TvControl } from './tv.js';
+import { PUSH_INTERVAL_MS, Throttle, tvState } from './tv-state.js';
 
 export interface HubDeps {
   tvs(): JamfinTv[];
@@ -44,18 +47,30 @@ class BadRequest extends Error {
 }
 
 const isObj = (v: unknown): v is Msg => typeof v === 'object' && v !== null && !Array.isArray(v);
-const TV_COMMANDS: Record<TvCommand, string> = {
-  play: 'media_play',
-  pause: 'media_pause',
-  play_pause: 'media_play_pause',
-  stop: 'media_stop',
-  seek: 'media_seek',
-};
 
 export class Hub {
   private browsers = new Set<Browser>();
+  // Task 3: TV remote + movie night.
+  private tvControl: TvControl;
+  private night: MovieNight;
+  private pushThrottle: Throttle;
 
-  constructor(private deps: HubDeps) {}
+  constructor(private deps: HubDeps) {
+    this.tvControl = new TvControl({ store: deps.store, callService: deps.callService });
+    this.night = new MovieNight({
+      store: deps.store,
+      callService: deps.callService,
+      isAdmin: (id) => deps.users.isAdmin(id),
+      displayName: async (id) => {
+        const b = [...this.browsers].find((x) => x.user.id === id);
+        const entry = await deps.users.lookup(id).catch(() => undefined);
+        return displayNameOf(b?.user ?? { id, name: '', displayName: '' }, entry);
+      },
+    });
+    this.pushThrottle = new Throttle(PUSH_INTERVAL_MS, () => {
+      for (const b of this.browsers) if (b.ready) this.pushTv(b);
+    });
+  }
 
   get size() {
     return this.browsers.size;
@@ -131,9 +146,9 @@ export class Hub {
     if (b.ws.readyState === b.ws.OPEN) b.ws.send(raw);
   }
 
-  /** HA states changed: push each browser's TV if its state differs from what it last got. */
+  /** HA states changed: push each browser's TV if its state differs from what it last got (≤ 4/s). */
   update() {
-    for (const b of this.browsers) if (b.ready) this.pushTv(b);
+    this.pushThrottle.schedule();
   }
 
   /** The TV list changed (registry reload): new list + state to everyone. */
@@ -172,20 +187,26 @@ export class Hub {
         case 'tv.select':
           await this.select(b, msg);
           return this.reply(b, id, { ok: true });
-        case 'tv.command':
-          await this.command(b, msg);
-          return this.reply(b, id, { ok: true });
-        case 'movienight.joinUrl': {
-          const tv = this.tvFor(b.user.id);
-          if (!tv) throw new BadRequest('no_tv', 'no Jamfin TV found');
-          this.send(b, { type: 'joinUrl', ...(id !== undefined ? { id } : {}), tvId: tv.id, url: joinUrlOf(tv, this.deps.states()) });
-          return;
-        }
-        default:
-          // tv.play, movienight.*, bias.*: task 3.
+        default: {
+          // Task 3: tv.* / night.* commands (the join URL only travels in this reply, to this browser).
+          if (msg.type.startsWith('tv.') || msg.type.startsWith('night.')) {
+            const tv = this.tvFor(b.user.id);
+            if (!tv) throw new BadRequest('no_tv', 'no Jamfin TV found');
+            const ctx = { tv, states: this.deps.states(), user: b.user };
+            // Names only: never the message's payload (night.join's reply carries the join URL).
+            log.debug(`${msg.type} by ${b.user.id} on ${tv.name}`);
+            const data = msg.type.startsWith('tv.') ? await this.tvControl.handle(msg.type, msg, ctx) : await this.night.handle(msg.type, msg, ctx);
+            return this.reply(b, id, data === undefined ? { ok: true } : { ok: true, data });
+          }
+          // account.*: task 4.
           throw new BadRequest('not_implemented', `${msg.type} is not available yet`);
+        }
       }
     } catch (err) {
+      if (err instanceof TvCommandError) {
+        if (id !== undefined) this.send(b, { type: 'result', id, ok: false, code: err.code, error: err.message, ...err.details } as ServerMessage);
+        return;
+      }
       if (err instanceof BadRequest) return this.reply(b, id, { ok: false, code: err.code, error: err.message });
       if (err instanceof HaError) return this.reply(b, id, { ok: false, code: err.translationKey ?? err.code, error: err.message });
       log.warn(`${msg.type} failed: ${(err as Error).message}`);
@@ -206,22 +227,8 @@ export class Hub {
     await write;
   }
 
-  private async command(b: Browser, msg: Msg) {
-    const tv = this.tvFor(b.user.id);
-    if (!tv) throw new BadRequest('no_tv', 'no Jamfin TV found');
-    const command = msg.command as TvCommand;
-    const service = typeof command === 'string' ? TV_COMMANDS[command] : undefined;
-    if (!service) throw new BadRequest('bad_request', 'command must be play, pause, play_pause, stop or seek');
-    const data: Record<string, unknown> = {};
-    if (command === 'seek') {
-      const pos = msg.position;
-      if (typeof pos !== 'number' || !Number.isFinite(pos) || pos < 0) throw new BadRequest('bad_request', 'position must be a number ≥ 0 (seconds)');
-      data.seek_position = pos;
-    }
-    await this.deps.callService('media_player', service, data, { entity_id: tv.mediaPlayer });
-  }
-
   close() {
+    this.pushThrottle.cancel();
     for (const b of this.browsers) b.ws.close(1001, 'shutting down');
     this.browsers.clear();
   }
