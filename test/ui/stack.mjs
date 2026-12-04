@@ -4,7 +4,7 @@
 // Usage: const stack = await startStack(); ... await stack.stop();  (or `node test/ui/stack.mjs` to keep it running)
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -82,6 +82,47 @@ export async function startStack({ base = Number(process.env.JAMFIN_UI_PORT_BASE
     },
   };
   return stack;
+}
+
+/**
+ * Chromium for the UI tests. With JAMFIN_UI_ARTIFACTS=<dir> (CI) every context records a Playwright trace; contexts
+ * still open when the browser closes are the ones a failed test left behind (the tests close their pages only on
+ * success), so those get a screenshot of each page and their trace saved to <dir>. Passing contexts drop the trace.
+ */
+export async function launchBrowser() {
+  const { chromium } = require('playwright');
+  const browser = await chromium.launch();
+  const dir = process.env.JAMFIN_UI_ARTIFACTS;
+  if (!dir) return browser;
+  const out = path.resolve(root, dir);
+  mkdirSync(out, { recursive: true });
+  const file = path.basename(process.argv[1] ?? 'ui', '.mjs');
+  const open = new Set();
+  let n = 0;
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (opts) => {
+    const ctx = await newContext(opts);
+    await ctx.tracing.start({ screenshots: true, snapshots: true });
+    const close = ctx.close.bind(ctx);
+    ctx.close = async (o) => {
+      if (open.delete(ctx)) await ctx.tracing.stop().catch(() => {});
+      return close(o);
+    };
+    open.add(ctx);
+    return ctx;
+  };
+  const closeBrowser = browser.close.bind(browser);
+  browser.close = async (o) => {
+    for (const ctx of [...open]) {
+      open.delete(ctx);
+      const id = `${file}-${++n}`;
+      for (const [i, p] of ctx.pages().entries()) await p.screenshot({ path: path.join(out, `${id}-page${i + 1}.png`) }).catch(() => {});
+      await ctx.tracing.stop({ path: path.join(out, `${id}-trace.zip`) }).catch(() => {});
+      console.error(`UI artifacts: ${path.join(dir, id)}-*`);
+    }
+    return closeBrowser(o);
+  };
+  return browser;
 }
 
 function command(port, as, msg) {

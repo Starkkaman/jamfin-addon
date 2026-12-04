@@ -7,7 +7,7 @@ configuration:
   jellyfin_url:
     name: Jellyfin server URL
     description: >-
-      Only needed when the Jamfin integration doesn't report its server yet (Jamfin protocol before 1.4), for
+      Only needed when the Jamfin integration doesn't report its server (Jamfin protocol before 1.4) or to override it, for
       example http://<server address>:8096. Leave empty to use the server the TV is signed in to.
   guest_user:
     name: Guest Jellyfin user

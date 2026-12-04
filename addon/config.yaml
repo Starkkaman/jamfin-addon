@@ -1,8 +1,9 @@
 name: Jamfin
 version: "0.1.0"
 slug: jamfin
-description: Browse your Jellyfin library and control Jamfin on the TV, with a Jellyfin account per Home Assistant user.
+description: Browse your Jellyfin library, play on the TV, remote and movie night, for the Jamfin app.
 url: https://github.com/Starkkaman/jamfin-addon
+# armv7 is left out: Home Assistant has deprecated 32-bit ARM. No watchdog: the server only answers the ingress proxy.
 arch:
   - aarch64
   - amd64
@@ -20,5 +21,5 @@ options:
   log_level: info
 schema:
   log_level: list(trace|debug|info|notice|warning|error|fatal)?
-  jellyfin_url: url?
+  jellyfin_url: str?
   guest_user: str?

@@ -35,7 +35,7 @@ jobs:
         run: tools/privacy-check.sh
 
   ui:
-    name: UI smoke (dev stack vs the fakes)
+    name: UI tests (Playwright vs the fakes)
     runs-on: ubuntu-24.04  # Playwright has no Chromium build for ubuntu-latest (26.04) yet
     steps:
       - uses: actions/checkout@v7
@@ -49,9 +49,21 @@ jobs:
         run: |
           npm install --no-save playwright@1.58
           npx playwright install --with-deps chromium
-      # The real UI tests arrive with the web app (tasks 5/6); until then this proves the dev stack starts.
       - name: Dev stack smoke
         run: node tools/smoke.mjs
+      - name: UI tests
+        env:
+          JAMFIN_UI_ARTIFACTS: ui-failures  # a failed test leaves a screenshot per page and a Playwright trace here
+          JAMFIN_UI_TIMEOUT: '20000'
+        run: node --test --test-concurrency=1 test/ui/*.test.mjs
+      - name: Upload UI failure screenshots and traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-failures
+          path: ui-failures/
+          if-no-files-found: ignore
+          retention-days: 14
 
   image:
     name: Add-on image builds (amd64, no push)

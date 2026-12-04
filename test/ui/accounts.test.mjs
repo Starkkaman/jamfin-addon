@@ -6,12 +6,9 @@
 /* global document, getComputedStyle */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createRequire } from 'node:module';
 import { after, before, describe, test } from 'node:test';
-import { HA_USERS, startStack, TIMEOUT } from './stack.mjs';
+import { HA_USERS, startStack, TIMEOUT, launchBrowser } from './stack.mjs';
 
-const require = createRequire(import.meta.url);
-const { chromium } = require('playwright');
 const md5 = (s) => createHash('md5').update(s).digest('hex');
 const JF = { ada: md5('user:ada'), bram: md5('user:bram') };
 let stack, browser;
@@ -37,7 +34,7 @@ before(async () => {
   stack = await startStack({ env: { JAMFIN_GUEST_USER: 'Guest' } });
   await stack.link('ada');
   await stack.link('bram');
-  browser = await chromium.launch();
+  browser = await launchBrowser();
 });
 after(async () => {
   await browser?.close();

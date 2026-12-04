@@ -46,12 +46,12 @@ CMD ["/run.sh"]
 
 LABEL \
   io.hass.name="Jamfin" \
-  io.hass.description="Browse your Jellyfin library and control Jamfin on the TV." \
+  io.hass.description="Browse your Jellyfin library, play on the TV, remote and movie night, for the Jamfin app." \
   io.hass.arch="${BUILD_ARCH}" \
   io.hass.type="addon" \
   io.hass.version="${BUILD_VERSION}" \
   org.opencontainers.image.title="Jamfin" \
-  org.opencontainers.image.description="Browse your Jellyfin library and control Jamfin on the TV." \
+  org.opencontainers.image.description="Browse your Jellyfin library, play on the TV, remote and movie night, for the Jamfin app." \
   org.opencontainers.image.source="https://github.com/Starkkaman/jamfin-addon" \
   org.opencontainers.image.version="${BUILD_VERSION}" \
   org.opencontainers.image.licenses="MIT"

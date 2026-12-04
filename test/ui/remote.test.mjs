@@ -6,12 +6,9 @@
 /* global document, getComputedStyle, innerWidth, innerHeight, localStorage, location, sessionStorage, window */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createRequire } from 'node:module';
 import { after, before, describe, test } from 'node:test';
-import { startStack, TIMEOUT } from './stack.mjs';
+import { startStack, TIMEOUT, launchBrowser } from './stack.mjs';
 
-const require = createRequire(import.meta.url);
-const { chromium } = require('playwright');
 const md5 = (s) => createHash('md5').update(s).digest('hex');
 let stack, browser;
 
@@ -51,7 +48,7 @@ before(async () => {
   stack = await startStack({ env: { FAKE_HA_BIAS: '1' } });
   await stack.link('ada');
   await stack.link('bram');
-  browser = await chromium.launch();
+  browser = await launchBrowser();
 });
 after(async () => {
   await browser?.close();

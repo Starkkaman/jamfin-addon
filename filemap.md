@@ -1,10 +1,12 @@
 # filemap
 
 CLAUDE.md — agent rules (short)
-README.md — what Jamfin (the add-on) is, status, dev, privacy, licence (stub until task 7)
+README.md — what the add-on is, screenshots, install button + manual steps, requirements, features, privacy, licence
 LICENSE — MIT
 docs/SPEC.md — what the add-on is and how it works (incl. the Jamfin integration contract v1.3/v1.4/v1.5)
 docs/PLAN.md — task list and status
+docs/CONTRIBUTING.md — dev stack, checks, UI tests, screenshots/icons, image, privacy check
+docs/screenshots/ — README screenshots (Demo Library): phone-{home,browser,film,tv,night,accounts}.png, desktop.png
 docs/design/ — LOCAL ONLY (git-ignored) mockups
 .gitignore — build output, .dev-data/, docs/design/
 .dockerignore — Docker build context (repo root) filter
@@ -13,8 +15,8 @@ tsconfig.base.json — shared TS options
 eslint.config.js — flat config (typescript-eslint)
 vitest.config.ts — unit tests: server/test (+ fake package tests), log level error
 repository.yaml — HA add-on repository manifest
-.github/workflows/ci.yml — lint, type-check, unit tests, build, privacy check; dev stack smoke (ubuntu-24.04, Playwright
-                            installed for the UI tests to come); amd64 image build (no push)
+.github/workflows/ci.yml — lint, type-check, unit tests, build, privacy check (generic); UI job on ubuntu-24.04 (smoke +
+                            all test/ui/*.test.mjs, failure screenshots + traces uploaded); amd64 image build (no push)
 .github/workflows/release.yml — on tag v*: amd64 + aarch64 images → ghcr.io/starkkaman/jamfin-addon-<arch>:<version> + :latest
 
 addon/ — the Supervisor add-on (slug jamfin)
@@ -24,6 +26,7 @@ addon/ — the Supervisor add-on (slug jamfin)
   Dockerfile — build context = repo root; stages: build (npm ci + build), deps (server prod deps), runtime (HA base + nodejs)
   run.sh — with-contenv; reads /data/options.json → JAMFIN_* env; starts node server/dist/index.js
   DOCS.md, CHANGELOG.md, translations/en.yaml — add-on store texts
+  icon.png (128), logo.png (250×100) — drawn by tools/make-icons.mjs
 
 server/ — Node 22 + TS (ws)
   src/index.ts — entry: env (JAMFIN_HA_URL/JAMFIN_HA_TOKEN or Supervisor, JAMFIN_DEV, JAMFIN_DEV_USER, JAMFIN_JELLYFIN_URL)
@@ -161,7 +164,8 @@ test/fake-ha/ — fake Home Assistant for dev and tests
 
 test/ui/ — Playwright UI tests (run: pw-node --test --test-concurrency=1 test/ui/*.test.mjs)
   stack.mjs — fake Jellyfin + fake HA + server (dev) + Vite on JAMFIN_UI_PORT_BASE (19000); page(as), link(), command(),
-              fakeHa() (test control), authorizeCode(); startStack({env}) e.g. FAKE_HA_BIAS / JAMFIN_GUEST_USER
+              fakeHa() (test control), authorizeCode(); startStack({env}) e.g. FAKE_HA_BIAS / JAMFIN_GUEST_USER;
+              launchBrowser(): Chromium; with JAMFIN_UI_ARTIFACTS=<dir> failed tests leave screenshots + traces
   library.test.mjs — shell, home, browser (tabs/sort/filters/A–Z/paging/URL), detail, busy alert, trailer 206,
                      overflow 360/390/411/1280, text ≥ 12 px / targets ≥ 44 px, day / night
   remote.test.mjs — On the TV (transport, scrubber seek, chapters/audio/subs, skip, bias, stop/idle), desktop rail,
@@ -172,4 +176,6 @@ test/ui/ — Playwright UI tests (run: pw-node --test --test-concurrency=1 test/
 
 tools/dev.mjs — npm run dev: fake Jellyfin + fake HA + server (tsx watch) + Vite
 tools/smoke.mjs — dev stack smoke test (spare ports; health, Vite shell, hello through the Vite proxy)
+tools/make-icons.mjs — draws addon/icon.png + logo.png in Chromium (film frame + play mark, Jost)
+tools/screenshots.mjs — README screenshots from the UI stack (own PNG encoder, 6-bit channels, ≤ 300 KB each)
 tools/privacy-check.sh — denylist (~/.config/jamfin-addon-privacy/denylist.txt) + generic pattern scan of tree and history

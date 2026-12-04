@@ -4,12 +4,9 @@
 // HA users: Ada (linked to Jellyfin Ada; the Demo TV plays as her), Bram (linked to Bram), Cleo (not linked, no guest).
 /* global document, getComputedStyle, innerWidth, innerHeight, location, window */
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { after, before, describe, test } from 'node:test';
-import { HA_USERS, startStack, TIMEOUT } from './stack.mjs';
+import { HA_USERS, startStack, TIMEOUT, launchBrowser } from './stack.mjs';
 
-const require = createRequire(import.meta.url);
-const { chromium } = require('playwright');
 let stack, browser;
 
 const PHONE = { width: 390, height: 844 };
@@ -38,7 +35,7 @@ before(async () => {
   stack = await startStack();
   await stack.link('ada');
   await stack.link('bram');
-  browser = await chromium.launch();
+  browser = await launchBrowser();
   // Demo Library ids through the API (as Ada).
   const api = async (p) => (await fetch(`http://127.0.0.1:${stack.ports.server}/api/library/${p}${p.includes('?') ? '&' : '?'}as=${HA_USERS.ada}`)).json();
   const { views } = await api('views');

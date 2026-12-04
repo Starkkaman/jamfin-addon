@@ -1,29 +1,127 @@
 # Jamfin
 
 A sidebar panel for **Jamfin**, the Jellyfin client for Android TV. Browse your Jellyfin library from any phone,
-tablet or computer signed in to Home Assistant, play things on the TV as your own Jellyfin profile, and use the
-panel as a remote.
+tablet or computer signed in to Home Assistant, play things on the TV as your own Jellyfin profile, use the panel as
+a remote and run Jamfin's movie night.
 
 ## Requirements
 
-- The **Jamfin** integration for Home Assistant (jamfin-ha), set up with your TV.
-- A Jellyfin server the add-on can reach. With Jamfin protocol 1.4 the add-on takes the server from the TV; before
-  that, set **Jellyfin server URL** in the add-on configuration.
+- The **Jamfin** integration for Home Assistant (jamfin-ha), set up with your TV. Version 0.5.0 or later (Jamfin
+  protocol 1.4) adds per-person profiles on the TV, linking accounts on the TV and the server address; with older
+  versions set **Jellyfin server URL** below.
+- **Jamfin** on an Android TV and a **Jellyfin** server the add-on can reach.
+- **Quick Connect** turned on in Jellyfin (Dashboard → General → Quick Connect) for linking through the TV or with a
+  code.
 
 ## First run
 
-1. Start the add-on and turn on **Show in sidebar** on the add-on's Info tab, then open **Jamfin** from the sidebar.
-2. Each Home Assistant user links their own Jellyfin account once. Until then they see the guest view (if a guest
-   user is configured) or nothing.
+1. Press **Start**, turn on **Show in sidebar** on the add-on's Info tab, then open **Jamfin** from the sidebar.
+2. Open **Accounts** and link your Jellyfin account (below). Everyone in Home Assistant does this once, on their own
+   device, signed in as themselves.
+3. Optional, for admins: set **Guest Jellyfin user** and link it (below) so people who haven't linked yet still see
+   a library.
 
 ## Options
 
-- **Log level**: how much the add-on writes to its log.
-- **Jellyfin server URL**: only needed before Jamfin protocol 1.4.
-- **Guest Jellyfin user**: the library shown to users who haven't linked an account yet (optional).
+- **Log level**: how much the add-on writes to its log (`info` by default; `debug` when troubleshooting).
+- **Jellyfin server URL** (optional): only needed when the integration doesn't report the server (Jamfin protocol
+  before 1.4), or to override it, for example `http://<server address>:8096`.
+- **Guest Jellyfin user** (optional): the Jellyfin user whose library people see before they link their own account.
+
+## Linking your account
+
+Open **Accounts**. Linking connects *your* Home Assistant user to *your* Jellyfin user; nobody else's panel can use
+it. There are three ways:
+
+- **Via the TV** (Jamfin protocol 1.4): pick your profile. The TV shows a prompt asking to link your Home Assistant
+  user to that profile, with **Cancel** selected first; move to **Link** and press OK on the remote within 60 seconds.
+  The TV refuses while a film is playing and after three requests in ten minutes.
+- **With a code:** tap **Use a code instead**. Open any Jellyfin app where you are signed in (Settings → Quick
+  Connect) and enter the code shown within five minutes.
+- **With a password:** tap **Sign in with password** and type your Jellyfin username and password. The password is
+  used once to sign in and is not stored.
+
+**Unlink** removes the link and signs the add-on's device out of Jellyfin. Admins see everyone in Home Assistant on
+the Accounts screen and can unlink other people.
+
+## The guest view
+
+People who haven't linked see the guest library, if an admin has set it up: set **Guest Jellyfin user** in the
+options, restart the add-on, then on **Accounts** link the guest account with any of the three ways. Guests can browse
+and watch trailers on their device; to play on the TV as themselves, they link their own account. Without a guest
+user, unlinked people only see the link screen.
+
+## Using the browser
+
+- **Library** (home): Continue watching and Next up for you, recently added per library, and your collections.
+- Tap a library for the **media browser**: sort (A–Z, date added, year, rating, runtime), filters (unwatched, 4K,
+  HDR, genre, decade) and the A–Z bar on the side. Search finds films, shows, episodes and people.
+- A **film or show page** has the cast, the file's video, audio and subtitle streams, chapters, seasons and episodes
+  and similar titles, plus **Mark watched**.
+
+## Playing on the TV
+
+**Play on the TV** (or **Resume** / **From start**) starts the film on the TV as your own Jellyfin profile, so your
+progress and Next up stay yours. If the TV is off or Jamfin isn't open, the Jamfin integration tries to start it (see
+Troubleshooting).
+
+**The busy alert:** if someone else is watching on the TV, Jamfin doesn't take over. The panel shows who is watching
+what and how far in ("Ada is watching … on the TV (42:05 in)"; only "something" for a private profile) and
+keeps Play disabled. Tap **Got it** if you really want the TV: the next Play takes over.
+
+## Trailers
+
+On a film page, **Trailer** offers:
+
+- **On this phone** (or *On this screen*): plays the trailer stored in Jellyfin right in the panel, streamed through
+  the add-on.
+- **On the TV**: plays the trailer on the TV as a preview.
+- **Watch online**: films with only an online trailer open it in a new tab.
+
+## On the TV and the bias light
+
+**On the TV** is the remote for whatever plays: the artwork and title, the timecode and time left, a scrubber with a
+tick per chapter (drag and let go to seek), previous chapter / −10 s / play-pause / +30 s / next chapter, **Skip**
+during an intro or credits Jellyfin knows about, lists of chapters, audio tracks and subtitles, and **Stop and go to
+Jamfin home**. On a desktop the same controls sit in a rail on the right of every screen.
+
+If the TV has a **bias light** driven by Jamfin, a block shows it: on/off, the mode (**Match the picture**, **Film
+colour** or **Warm white**) and the brightness. Jamfin drives the light; the panel only changes its settings.
+
+## Movie night
+
+Jamfin's movie night lets the household pick a film together, tournament style.
+
+- **Host:** open **Movie night**, pick a theme, the films per player (1–5), an optional maximum rating and length,
+  and **Unwatched only** if you like, then **Open the lobby on <TV>**. The host (and any Home Assistant admin) gets
+  the host keys: **Reveal**, **Show now**, **Revote**, **Pause** / **Resume**, **Flip the coin** on a tie, and
+  **End**. When a champion is crowned, **Play it on the TV**.
+- **Join:** everyone else opens **Movie night** in their own panel and taps **Join**: Jamfin's join page opens in a
+  new tab with their Home Assistant name and a colour. Visitors without Home Assistant scan the QR code on the TV.
+- During a match each side has a **Trailer** button that plays that trailer on the TV.
+
+## Troubleshooting
+
+- **"The TV is off or Jamfin isn't running" / "Jamfin isn't open on the TV":** turn the TV on and open Jamfin, then
+  try again. To have Home Assistant start Jamfin by itself, set the **Launch** entity in the Jamfin integration's
+  options (Settings → Devices & services → Jamfin → Configure). The integration then opens Jamfin, waits for it
+  and retries once.
+- **"Quick Connect is off on the Jellyfin server":** turn it on in the Jellyfin dashboard (General → Quick Connect),
+  or link with your username and password.
+- **"This TV can't confirm links yet":** the integration is older than 0.5.0 (protocol 1.4). Update it, or link with
+  a code or password.
+- **No library / can't reach the server:** the add-on uses the server the TV is signed in to (protocol 1.4). If that
+  address doesn't work from Home Assistant (or the integration is older), set **Jellyfin server URL** in the options
+  and restart the add-on.
+- **"No Jamfin TV found in Home Assistant":** set up the Jamfin integration first; the add-on finds its TVs by
+  themselves.
+- **Logs:** the add-on's **Log** tab. Set **Log level** to `debug`, restart, reproduce the problem and check the log.
+  Jellyfin tokens and passwords are never written to the log.
 
 ## Privacy
 
 - Jellyfin access tokens stay inside the add-on (`/data`, readable only by the add-on). They are never sent to the
   browser, never written to the log and never put into Home Assistant state.
-- The add-on only answers Home Assistant's ingress proxy, so it is reachable only through the sidebar panel.
+- Each linked person is a separate device in Jellyfin; unlinking signs it out.
+- The add-on only answers Home Assistant's ingress proxy, so it is reachable only through the sidebar panel. It talks
+  only to your Home Assistant and your Jellyfin server.

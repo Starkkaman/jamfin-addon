@@ -9,3 +9,4 @@ coverage/
 docs/design/
 .dev-data/
 .claude/
+ui-failures/
