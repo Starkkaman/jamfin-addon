@@ -23,6 +23,7 @@ const FAILED: Record<string, string> = {
   cancelled: 'Linking cancelled.',
   quick_connect_disabled: 'Quick Connect is off on the Jellyfin server. Sign in with your password instead.',
   not_supported: 'This TV can’t confirm links yet. Use a code or your password.',
+  unknown_profile: 'The TV couldn’t find that profile. Update Jamfin on the TV, or use a code or your password.',
   jellyfin_unreachable: 'The Jellyfin server didn’t answer. Try again in a moment.',
   disconnected: 'Not connected to the add-on. Try again in a moment.',
 };

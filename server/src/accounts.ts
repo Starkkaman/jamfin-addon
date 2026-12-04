@@ -519,6 +519,8 @@ export class Accounts {
         if (err instanceof LinkError) throw err;
         const key = err instanceof HaError ? (err.translationKey ?? '') : '';
         if (TV_RESULTS.includes(key) && key !== 'approved') throw new LinkError(key as AccountErrorCode);
+        // Jamfin TV ≤ 0.9.3 answers an unmatched profile id as no_profile (shown as "Pick a profile…"); 0.9.4+ says unknown_profile.
+        if (/(^|_)(unknown|no)_profile$/.test(key)) throw new LinkError('unknown_profile');
         log.warn(`jamfin.link_account failed: ${(err as Error).message}`);
         throw new LinkError('error');
       }
