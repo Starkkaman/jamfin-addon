@@ -122,6 +122,16 @@ function handle(m: ServerMessage) {
   emit(m);
 }
 
+/** Re-read account.status (after linking / unlinking) and tell the shell. */
+export async function refreshAccount(): Promise<void> {
+  const r = await request({ type: 'account.status' });
+  if (!r.ok) return;
+  const st = r.data as AccountStatus;
+  session.account = st;
+  if (session.user) session.user = { ...session.user, linked: st.linked, jellyfinName: st.jellyfinName };
+  emit({ type: 'status' });
+}
+
 /** Send a command with an id; resolves with the result (never rejects). */
 export function request(msg: ClientMessage, timeoutMs = 40000): Promise<Result> {
   return new Promise((resolve) => {

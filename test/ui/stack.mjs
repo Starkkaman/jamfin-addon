@@ -20,7 +20,8 @@ export const TIMEOUT = Number(process.env.JAMFIN_UI_TIMEOUT ?? 15000);
 /** The fake HA's users (test/fake-ha/src/fixture.ts HA_USERS). */
 export const HA_USERS = { ada: md5('ha-user:ada'), bram: md5('ha-user:bram'), cleo: md5('ha-user:cleo') };
 
-export async function startStack({ base = Number(process.env.JAMFIN_UI_PORT_BASE ?? 19000), log = false } = {}) {
+/** Extra env per test file, e.g. { FAKE_HA_BIAS: '1', JAMFIN_GUEST_USER: 'Guest' }. */
+export async function startStack({ base = Number(process.env.JAMFIN_UI_PORT_BASE ?? 19000), log = false, env: extra = {} } = {}) {
   const data = mkdtempSync(path.join(tmpdir(), 'jamfin-ui-'));
   const ports = { jf: base + 96, ha: base + 124, server: base + 99, vite: base + 173 };
   const env = {
@@ -30,6 +31,7 @@ export async function startStack({ base = Number(process.env.JAMFIN_UI_PORT_BASE
     JAMFIN_DEV: '1', JAMFIN_DEV_USER: HA_USERS.ada,
     JAMFIN_HA_URL: `ws://127.0.0.1:${ports.ha}/api/websocket`, JAMFIN_HA_TOKEN: 'ui-token',
     JAMFIN_PORT: String(ports.server), JAMFIN_VITE_PORT: String(ports.vite), JAMFIN_DATA: data, JAMFIN_LOG_LEVEL: 'warn',
+    FAKE_HA_CONTROL: '1', ...extra,
   };
   const procs = [
     spawn(bin('tsx'), ['test/fake-jellyfin/src/main.ts'], { cwd: root, env }),
@@ -62,6 +64,16 @@ export async function startStack({ base = Number(process.env.JAMFIN_UI_PORT_BASE
     async link(who, jellyfinName = who[0].toUpperCase() + who.slice(1)) {
       const r = await command(ports.server, HA_USERS[who], { type: 'account.linkViaPassword', username: jellyfinName, password: `demo-${jellyfinName.toLowerCase()}` });
       if (!r.ok) throw new Error(`link ${who}: ${r.code}`);
+    },
+    /** Fake HA test control: { op: 'patch', entity_id, attributes?, state? } | { op: 'linkResult', result }. */
+    async fakeHa(body) {
+      const r = await fetch(`http://127.0.0.1:${ports.ha}/__fake/control`, { method: 'POST', body: JSON.stringify(body) });
+      if (!r.ok) throw new Error(`fake HA control ${JSON.stringify(body)}: ${r.status}`);
+    },
+    /** The fake Jellyfin authorizes a Quick Connect code as a Jellyfin user (someone typed it in a Jellyfin app). */
+    async authorizeCode(code, userId) {
+      const r = await fetch(`http://127.0.0.1:${ports.jf}/__fake/quickconnect/authorize?code=${encodeURIComponent(code)}&userId=${encodeURIComponent(userId)}`, { method: 'POST' });
+      return r.ok && (await r.json()) === true;
     },
     async stop() {
       for (const p of procs) if (p.exitCode === null) p.kill('SIGTERM');
