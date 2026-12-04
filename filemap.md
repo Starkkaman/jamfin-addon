@@ -27,8 +27,9 @@ addon/ — the Supervisor add-on (slug jamfin)
 
 server/ — Node 22 + TS (ws)
   src/index.ts — entry: env (JAMFIN_HA_URL/JAMFIN_HA_TOKEN or Supervisor, JAMFIN_DEV, JAMFIN_DEV_USER, JAMFIN_JELLYFIN_URL)
-  src/app.ts — HTTP: static web/dist, /api/ws (hub), /art (artwork), /api/me, /api/health, /api/library/* (501 stubs);
-               wires HA registry → Jamfin TVs, states → hub, jamfin_event / link_account → jamfinEvents
+  src/app.ts — HTTP: static web/dist, /api/ws (hub), /art (artwork), /api/me, /api/health, /api/library/* (501 stubs),
+               /api/accounts (accounts.ts); wires HA registry → Jamfin TVs, states → hub, jamfin_event → jamfinEvents
+               (+ 'link_account' for {event: link_account, result, profile, requester})
   src/ingress.ts — proxy-only guard (172.30.32.2; loopback only for /api/health; dev = anyone), ingress path prefix
   src/user.ts — HA user from X-Remote-User-* (proxy only; dev: ?as= / default), HaUsers (config/auth/list, cached,
                 refresh on unknown ids), admin flag, display name
@@ -42,6 +43,10 @@ server/ — Node 22 + TS (ws)
                     AuthenticateByName, users/me; timeouts + JellyfinError kinds
   src/artwork.ts — /art/<itemId>/<type>?w=&tag= proxy: width buckets, memory LRU (bytes), disk cache (size-capped,
                    /data/cache), in-flight dedupe
+  src/accounts.ts — account.* commands + /api/accounts: status, list (admins), link via the TV (Quick Connect +
+                    jamfin.link_account → result event → poll → authenticate), with a code (5 min), with a password;
+                    cancel, unlink / unlinkOther (revokes via Sessions/Logout), guest (guest_user option, admins);
+                    account.progress pushes; never a token/password in replies or logs
   src/store.ts — /data/accounts.json (0600, {haUserId → account}, guest under "@guest") + /data/settings.json
                  (TV choice per user); atomic serialised writes; publicAccount() without token
   src/hub.ts — /api/ws per browser: hello, TV state push (deduped), tv.select (per user, broadcast before disk),
@@ -51,7 +56,8 @@ server/ — Node 22 + TS (ws)
   src/version.ts — version from server/package.json
   test/ — vitest: helpers.ts (fake stack on spare ports, link()), ingress, user (admin lookup), store (atomicity),
           jellyfin (vs the fake), artwork (cache + proxy), jamfin (discovery + state), hub (hello, push, commands,
-          join_url, no token leak, two TVs), ha (client vs the fake HA)
+          join_url, no token leak, two TVs), ha (client vs the fake HA), accounts (every link flow + result, cancel,
+          unlink revoking, admin gating, guest, /api/accounts, no secrets in replies/pushes/logs)
 
 web/ — Vite + TS, no framework (base './' for ingress)
   index.html, src/main.ts, src/app.css — shell page: connects to /api/ws and prints the hello (real UI: tasks 5/6)
@@ -64,8 +70,9 @@ test/fake-jellyfin/ — fake Jellyfin for dev and tests
   src/media.ts — generated PNGs (per-item colour) and trailer byte blobs (MP4/WebM headers)
   src/server.ts — HTTP API subset: auth (MediaBrowser header, recorded), System/Info/Public, AuthenticateByName,
                   Quick Connect, Users/Me, UserViews, Items (filters/sort/paging/search), Resume, NextUp, Seasons,
-                  Episodes, item, Similar, LocalTrailers, PlaybackInfo, images, /Videos/<id>/stream with Range;
-                  test hook POST /__fake/quickconnect/authorize
+                  Episodes, item, Similar, LocalTrailers, PlaybackInfo, images, /Videos/<id>/stream with Range,
+                  Sessions/Logout + DELETE /Devices (token revocation); hooks quickConnectEnabled, tokenValid,
+                  issuedTokens, expireQuickConnect; test hook POST /__fake/quickconnect/authorize
   src/main.ts — standalone runner for npm run dev
 
 test/fake-ha/ — fake Home Assistant for dev and tests
@@ -73,10 +80,12 @@ test/fake-ha/ — fake Home Assistant for dev and tests
                    v1.3 entities (+ v1.4 profiles/active_profile/server, optional v1.5 bias), one non-Jamfin light
   src/server.ts — fake HA websocket: auth, get_states, subscribe_events, registries, config/auth/list, call_service
                   (return_response) for jamfin play_item (profile/force → busy_other_profile), seek, browse,
-                  start_movie_night, movienight_control/trailer, link_account (→ jamfin_event after a simulated OK),
+                  start_movie_night, movienight_control/trailer, link_account (returns {status: prompted, timeout_s};
+                  the simulated TV answers `linkResult` as a flat jamfin_event; approved authorizes the Quick Connect
+                  code in the fake Jellyfin as that profile),
                   set_bias; media_player/select/button; hooks failService, authListFails, dropClients, addEntity
   src/ingress.ts — ingress simulation: requests/websockets from the proxy address with X-Remote-User-* headers
-  src/main.ts — standalone runner for npm run dev (link_account authorizes Quick Connect in the fake Jellyfin)
+  src/main.ts — standalone runner for npm run dev
 
 tools/dev.mjs — npm run dev: fake Jellyfin + fake HA + server (tsx watch) + Vite
 tools/smoke.mjs — dev stack smoke test (spare ports; health, Vite shell, hello through the Vite proxy)

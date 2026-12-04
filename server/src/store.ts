@@ -5,6 +5,9 @@
 // through `token()` for server-side Jellyfin calls: everything browser-facing goes through `publicAccount()`.
 import { chmod, mkdir, open, readFile, rename } from 'node:fs/promises';
 import path from 'node:path';
+import type { LinkMethod } from './protocol.js';
+
+export type { LinkMethod };
 
 export interface Account {
   jellyfinUserId: string;
@@ -14,7 +17,13 @@ export interface Account {
   serverId: string;
   /** ISO time. */
   linkedAt: string;
+  /** Jellyfin server name at link time (optional: older files lack it). */
+  serverName?: string;
+  /** How the link was made: tv (Quick Connect confirmed on the TV), code (Quick Connect code), password. */
+  method?: LinkMethod;
 }
+
+const METHODS: readonly string[] = ['tv', 'code', 'password'];
 
 /** What may be shown about an account (no token). */
 export interface PublicAccount {
@@ -47,7 +56,7 @@ const isStr = (v: unknown): v is string => typeof v === 'string';
 
 function parseAccount(v: unknown): Account | null {
   if (!isObj(v)) return null;
-  const { jellyfinUserId, jellyfinName, token, serverId, linkedAt } = v;
+  const { jellyfinUserId, jellyfinName, token, serverId, linkedAt, serverName, method } = v;
   if (!isStr(jellyfinUserId) || !isStr(token) || !jellyfinUserId || !token) return null;
   return {
     jellyfinUserId,
@@ -55,6 +64,8 @@ function parseAccount(v: unknown): Account | null {
     token,
     serverId: isStr(serverId) ? serverId : '',
     linkedAt: isStr(linkedAt) ? linkedAt : new Date(0).toISOString(),
+    ...(isStr(serverName) ? { serverName } : {}),
+    ...(isStr(method) && METHODS.includes(method) ? { method: method as LinkMethod } : {}),
   };
 }
 

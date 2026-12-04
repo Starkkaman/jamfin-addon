@@ -22,6 +22,7 @@ const app = await startApp({
   dev: process.env.JAMFIN_DEV === '1',
   ...(process.env.JAMFIN_DEV_USER ? { devUser: process.env.JAMFIN_DEV_USER } : {}),
   ...(process.env.JAMFIN_JELLYFIN_URL ? { jellyfinUrl: process.env.JAMFIN_JELLYFIN_URL } : {}),
+  ...(process.env.JAMFIN_GUEST_USER ? { guestUser: process.env.JAMFIN_GUEST_USER } : {}),
 });
 
 const stop = () => {

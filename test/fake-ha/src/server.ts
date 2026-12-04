@@ -15,13 +15,16 @@ export interface FakeHaOptions extends DemoHomeOptions {
   /** Item id → title for play_item (default: the id). */
   titleOf?: (itemId: string) => string | undefined;
   /**
-   * link_account: what the TV does once the person confirms (e.g. authorize the Quick Connect code in the fake
-   * Jellyfin). Returns the result to fire; default 'approved'.
+   * link_account: overrides what the TV does (returns the result to fire). Default: the `linkResult` hook; on
+   * 'approved' the TV authorizes the Quick Connect code as that profile in the fake Jellyfin (`jellyfinUrl`).
    */
   onLinkAccount?: (call: { code: string; profile: string; requester: string }) => Promise<string> | string;
-  /** Delay before the link_account result event (default 50 ms). */
+  /** Delay before the link_account result event (default 50 ms): the person on the sofa answering. */
   linkDelayMs?: number;
 }
+
+/** What the simulated TV answers to link_account; 'none' never answers (the add-on's own deadline applies). */
+export type LinkResult = 'approved' | 'declined' | 'timeout' | 'busy' | 'rate_limited' | 'error' | 'none';
 
 export interface ServiceCall {
   domain: string;
@@ -50,6 +53,10 @@ export interface FakeHa {
   failService: ((call: ServiceCall) => ServiceError | string | null) | null;
   /** Test hook: make config/auth/list fail (non-admin token). */
   authListFails: boolean;
+  /** Test hook: the TV's answer to the next link_account calls (default 'approved'). */
+  linkResult: LinkResult;
+  /** link_account calls (code, profile, requester) as received. */
+  linkRequests: { code: string; profile: string; requester: string }[];
   getState(entityId: string): HaState | undefined;
   setState(entityId: string, state: string, attributes?: Record<string, unknown>): void;
   /** Merge attributes into an entity's state. */
@@ -89,7 +96,7 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
   const calls: ServiceCall[] = [];
   const commands: string[] = [];
   let ctxCounter = 0;
-  const fake = { failService: null, authListFails: false } as unknown as FakeHa;
+  const fake = { failService: null, authListFails: false, linkResult: 'approved', linkRequests: [] } as unknown as FakeHa;
 
   const broadcast = (eventType: string, data: Record<string, unknown>) => {
     const event = { event_type: eventType, data, origin: 'LOCAL', time_fired: new Date().toISOString(), context: { id: `ctx_ev_${++ctxCounter}`, parent_id: null, user_id: null } };
@@ -129,6 +136,18 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
     if (extra) throw new CallError({ code: 'invalid_format', message: `extra keys not allowed @ data['${extra}']` });
   };
   const ent = (tv: DemoTv, domain: string, key: string) => `${domain}.${tv.slug}_${key}`;
+
+  /** The TV's side of link_account: on approval Jamfin authorizes the Quick Connect code as the chosen profile. */
+  const simulateTv = async (tv: DemoTv, req: { code: string; profile: string }, answer: LinkResult): Promise<string> => {
+    if (answer !== 'approved') return answer;
+    // The TV only knows the profiles it lists.
+    const known = states.get(tv.mediaPlayer)?.attributes.profiles;
+    if (!Array.isArray(known) || !known.some((p) => (p as { id?: unknown }).id === req.profile)) return 'error';
+    if (!opts.jellyfinUrl) return 'approved';
+    const url = `${opts.jellyfinUrl}/__fake/quickconnect/authorize?code=${encodeURIComponent(req.code)}&userId=${encodeURIComponent(req.profile)}`;
+    const res = await fetch(url, { method: 'POST' }).catch(() => null);
+    return res?.ok && (await res.json()) === true ? 'approved' : 'error';
+  };
 
   const handleService = async (call: ServiceCall): Promise<unknown> => {
     const { domain, service, service_data: data, target } = call;
@@ -194,13 +213,20 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
           return null;
         case 'link_account': {
           if (!v14) throw new CallError({ code: 'not_found', message: 'Service jamfin.link_account not found.' });
+          extraKeys(data, ['config_entry_id', 'code', 'profile', 'requester']);
           const req = { code: String(data.code ?? ''), profile: String(data.profile ?? ''), requester: String(data.requester ?? '') };
+          if (!req.code || !req.profile) throw new CallError({ code: 'invalid_format', message: "required key not provided @ data['code']" });
+          fake.linkRequests.push(req);
+          const answer = fake.linkResult;
+          // Like Jamfin: the action returns at once ({status: prompted, timeout_s}); the person's answer comes later
+          // as jamfin_event {event: link_account, result, profile, requester}.
           setTimeout(() => {
-            void Promise.resolve(opts.onLinkAccount ? opts.onLinkAccount(req) : 'approved').then((result) =>
-              broadcast('jamfin_event', { device_id: tv.deviceId, jamfin_id: tv.jamfinId, event: 'link_account', data: { result, profile: req.profile, requester: req.requester } }),
-            );
+            void Promise.resolve(opts.onLinkAccount ? opts.onLinkAccount(req) : simulateTv(tv, req, answer)).then((result) => {
+              if (result === 'none') return;
+              broadcast('jamfin_event', { device_id: tv.deviceId, event: 'link_account', result, profile: req.profile, requester: req.requester });
+            });
           }, opts.linkDelayMs ?? 50);
-          return null;
+          return { status: 'prompted', timeout_s: 60 };
         }
         case 'set_bias': {
           if (!opts.bias) throw new CallError({ code: 'not_found', message: 'Service jamfin.set_bias not found.' });

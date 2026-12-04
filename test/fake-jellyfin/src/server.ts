@@ -1,4 +1,5 @@
-// Fake Jellyfin HTTP API (the subset the add-on uses) backed by the invented Demo Library.
+// Fake Jellyfin HTTP API (the subset the add-on uses) backed by the invented Demo Library, incl. Quick Connect
+// (Initiate / Connect / Authorize / Authenticate, on-off toggle) and token revocation (Sessions/Logout, DELETE /Devices).
 // Auth: `Authorization: MediaBrowser ..., Token="..."` (or X-Emby-Authorization / X-Emby-Token). Tokens are random
 // per run. Every request's parsed auth header is recorded (`requests`) so tests can check the client's identity.
 import { randomBytes } from 'node:crypto';
@@ -50,7 +51,14 @@ export interface FakeJellyfin {
   /** Authorize a pending Quick Connect code for a user (what the TV does on link_account). */
   authorizeQuickConnect(code: string, userId: string): boolean;
   userByName(name: string): DemoUser | undefined;
+  /** Quick Connect toggle (off: Enabled → false, Initiate → 401). */
   quickConnectEnabled: boolean;
+  /** Whether a token is still valid (not logged out / revoked). */
+  tokenValid(token: string): boolean;
+  /** Every token issued so far (valid or not), to check none leaks into replies or logs. */
+  issuedTokens(): string[];
+  /** Forget every pending Quick Connect request (its code and secret expire). */
+  expireQuickConnect(): void;
   delayMs: number;
   close(): Promise<void>;
 }
@@ -77,16 +85,24 @@ export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise
   const lib = buildDemoLibrary();
   const allUsers = [...lib.users, lib.guest];
   const tokens = new Map<string, string>(); // token → userId
+  const tokenDevice = new Map<string, string>(); // token → DeviceId it was issued to
+  const issued: string[] = [];
   const qc = new Map<string, QuickConnectRequest>(); // secret → request
   const requests: RecordedRequest[] = [];
   const imageRequests: string[] = [];
   const trailers = new Map<string, Buffer>();
   const fake = { quickConnectEnabled: opts.quickConnect ?? true, delayMs: opts.delayMs ?? 0 } as FakeJellyfin;
 
-  const issue = (userId: string) => {
+  const issue = (userId: string, deviceId = '') => {
     const t = randomBytes(16).toString('hex');
     tokens.set(t, userId);
+    tokenDevice.set(t, deviceId);
+    issued.push(t);
     return t;
+  };
+  const revoke = (t: string) => {
+    tokens.delete(t);
+    tokenDevice.delete(t);
   };
   const userDto = (u: DemoUser) => ({
     Id: u.Id,
@@ -96,7 +112,7 @@ export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise
     HasConfiguredPassword: Boolean(u.password),
     Policy: { IsAdministrator: u.isAdmin, IsHidden: false, IsDisabled: false },
   });
-  const authResult = (u: DemoUser) => ({ User: userDto(u), AccessToken: issue(u.Id), ServerId: SERVER_ID, SessionInfo: {} });
+  const authResult = (u: DemoUser, deviceId = '') => ({ User: userDto(u), AccessToken: issue(u.Id, deviceId), ServerId: SERVER_ID, SessionInfo: {} });
 
   const children = (it: DemoItem): DemoItem[] => {
     if (it.Type === 'BoxSet') return it.childIds.map((id) => lib.items.get(id)!).filter(Boolean);
@@ -275,9 +291,9 @@ export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise
     if (p === '/System/Info/Public') return sendJson(res, 200, { Id: SERVER_ID, ServerName: SERVER_NAME, Version: '10.10.7', ProductName: 'Jellyfin Server', StartupWizardCompleted: true });
     if (p === '/Users/AuthenticateByName' && method === 'POST') {
       const body = await readBody(req);
-      const u = lib.users.find((x) => x.Name.toLowerCase() === String(body.Username ?? '').toLowerCase());
+      const u = allUsers.find((x) => x.Name.toLowerCase() === String(body.Username ?? '').toLowerCase());
       if (!u || u.password !== String(body.Pw ?? '')) return sendJson(res, 401, undefined);
-      return sendJson(res, 200, authResult(u));
+      return sendJson(res, 200, authResult(u, auth.DeviceId ?? ''));
     }
     if (p === '/QuickConnect/Enabled') return sendJson(res, 200, fake.quickConnectEnabled);
     if (p === '/QuickConnect/Initiate' && method === 'POST') {
@@ -313,7 +329,24 @@ export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise
       const r = qc.get(String(body.Secret ?? ''));
       if (!r || !r.Authenticated || !r.userId) return sendJson(res, 400, undefined);
       qc.delete(r.Secret); // one use
-      return sendJson(res, 200, authResult(allUsers.find((u) => u.Id === r.userId)!));
+      return sendJson(res, 200, authResult(allUsers.find((u) => u.Id === r.userId)!, r.DeviceId));
+    }
+    // Revoke the calling token (what a client does on sign-out).
+    if (p === '/Sessions/Logout' && method === 'POST') {
+      if (!needUser()) return;
+      revoke(token!);
+      res.writeHead(204).end();
+      return;
+    }
+    // Admins: delete a device and every token issued to it.
+    if (p === '/Devices' && method === 'DELETE') {
+      const u = needUser();
+      if (!u) return;
+      if (!u.isAdmin) return sendJson(res, 403, undefined);
+      const id = q.get('id') ?? '';
+      for (const [t, d] of [...tokenDevice]) if (d === id) revoke(t);
+      res.writeHead(204).end();
+      return;
     }
     if (p === '/Users/Me') {
       const u = needUser();
@@ -460,6 +493,9 @@ export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise
       return true;
     },
     userByName: (name: string) => allUsers.find((x) => x.Name.toLowerCase() === name.toLowerCase()),
+    tokenValid: (t: string) => tokens.has(t),
+    issuedTokens: () => [...issued],
+    expireQuickConnect: () => qc.clear(),
     close: async () => {
       await new Promise<void>((resolve) => {
         server.closeAllConnections();
