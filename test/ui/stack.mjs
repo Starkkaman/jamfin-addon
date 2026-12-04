@@ -1,0 +1,95 @@
+// Starts the dev stack for UI tests on its own ports: fake Jellyfin "Demo Library" + fake HA "Demo Home" → Jamfin
+// server (dev mode) → Vite. Ports from JAMFIN_UI_PORT_BASE (default 19000). Users: the page picks the HA user with
+// `?as=<id>` (dev mode). link() links an HA user to a Demo Library user through the real account.linkViaPassword flow.
+// Usage: const stack = await startStack(); ... await stack.stop();  (or `node test/ui/stack.mjs` to keep it running)
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const bin = (name) => path.join(root, 'node_modules', '.bin', name);
+const md5 = (s) => createHash('md5').update(s).digest('hex');
+
+/** Wait budget for UI conditions (ms); CI runners are slower than a dev box. */
+export const TIMEOUT = Number(process.env.JAMFIN_UI_TIMEOUT ?? 15000);
+/** The fake HA's users (test/fake-ha/src/fixture.ts HA_USERS). */
+export const HA_USERS = { ada: md5('ha-user:ada'), bram: md5('ha-user:bram'), cleo: md5('ha-user:cleo') };
+
+export async function startStack({ base = Number(process.env.JAMFIN_UI_PORT_BASE ?? 19000), log = false } = {}) {
+  const data = mkdtempSync(path.join(tmpdir(), 'jamfin-ui-'));
+  const ports = { jf: base + 96, ha: base + 124, server: base + 99, vite: base + 173 };
+  const env = {
+    ...process.env,
+    FAKE_JELLYFIN_PORT: String(ports.jf), FAKE_JELLYFIN_URL: `http://127.0.0.1:${ports.jf}`,
+    FAKE_HA_PORT: String(ports.ha), FAKE_HA_TOKEN: 'ui-token',
+    JAMFIN_DEV: '1', JAMFIN_DEV_USER: HA_USERS.ada,
+    JAMFIN_HA_URL: `ws://127.0.0.1:${ports.ha}/api/websocket`, JAMFIN_HA_TOKEN: 'ui-token',
+    JAMFIN_PORT: String(ports.server), JAMFIN_VITE_PORT: String(ports.vite), JAMFIN_DATA: data, JAMFIN_LOG_LEVEL: 'warn',
+  };
+  const procs = [
+    spawn(bin('tsx'), ['test/fake-jellyfin/src/main.ts'], { cwd: root, env }),
+    spawn(bin('tsx'), ['test/fake-ha/src/main.ts'], { cwd: root, env }),
+    spawn(bin('tsx'), ['server/src/index.ts'], { cwd: root, env }),
+    spawn(bin('vite'), ['--strictPort', '--host', '127.0.0.1', '--port', String(ports.vite)], { cwd: path.join(root, 'web'), env }),
+  ];
+  for (const p of procs) {
+    p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8');
+    if (log) { p.stdout.on('data', (d) => process.stdout.write(d)); p.stderr.on('data', (d) => process.stderr.write(d)); }
+  }
+  const url = `http://127.0.0.1:${ports.vite}/`;
+  const t0 = Date.now();
+  for (;;) {
+    // Vite is often up before the server (tsx compiles first): wait for both, the HA link and the TV.
+    try {
+      const health = await (await fetch(`http://127.0.0.1:${ports.server}/api/health`)).json();
+      if (health.ha && health.tvs > 0 && (await fetch(url)).ok) break;
+    } catch { /* not up yet */ }
+    if (Date.now() - t0 > 30000) { for (const p of procs) p.kill('SIGTERM'); throw new Error('dev stack did not start'); }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  const stack = {
+    url, ports, data,
+    /** Page URL as an HA user: stack.page('bram', '#/browse'). */
+    page: (who = 'ada', hash = '') => `${url}?as=${HA_USERS[who]}${hash}`,
+    /** One websocket command as an HA user; resolves with the result. */
+    command: (who, msg) => command(ports.server, HA_USERS[who], msg),
+    /** Link an HA user to the Demo Library user of the same name (password flow). */
+    async link(who, jellyfinName = who[0].toUpperCase() + who.slice(1)) {
+      const r = await command(ports.server, HA_USERS[who], { type: 'account.linkViaPassword', username: jellyfinName, password: `demo-${jellyfinName.toLowerCase()}` });
+      if (!r.ok) throw new Error(`link ${who}: ${r.code}`);
+    },
+    async stop() {
+      for (const p of procs) if (p.exitCode === null) p.kill('SIGTERM');
+      await new Promise((r) => setTimeout(r, 300));
+      rmSync(data, { recursive: true, force: true });
+    },
+  };
+  return stack;
+}
+
+function command(port, as, msg) {
+  const WS = require('ws');
+  const s = new WS(`ws://127.0.0.1:${port}/api/ws?as=${as}`);
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => { s.close(); reject(new Error('no answer from the server')); }, 15000);
+    s.once('error', reject);
+    s.on('message', (d) => {
+      const m = JSON.parse(String(d));
+      if (m.type === 'hello') s.send(JSON.stringify({ ...msg, id: 1 }));
+      if (m.type === 'result' && m.id === 1) { clearTimeout(t); s.close(); resolve(m); }
+    });
+  });
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const s = await startStack({ log: true });
+  await s.link('ada');
+  await s.link('bram');
+  console.log('UI stack on', s.page('ada'));
+  process.on('SIGINT', () => void s.stop().then(() => process.exit(0)));
+}
