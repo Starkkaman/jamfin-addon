@@ -1,5 +1,5 @@
-// HTTP server: the built web app, /api/ws (hub), /art (artwork proxy), /api/me, /api/health and the /api/library
-// stubs. Wires HA (registry → Jamfin TVs, states → hub) and the Jellyfin client.
+// HTTP server: the built web app, /api/ws (hub), /art (artwork proxy), /api/me, /api/health, the library API
+// (/api/library/*, /api/trailer/*). Wires HA (registry → Jamfin TVs, states → hub) and the Jellyfin client.
 import { EventEmitter } from 'node:events';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -13,6 +13,8 @@ import { Hub } from './hub.js';
 import { requestAllowed, routePath, upgradeRoute } from './ingress.js';
 import { discoverTvs, entityIdsOf, serverUrlOf, type JamfinTv } from './jamfin.js';
 import { Jellyfin, JellyfinError } from './jellyfin.js';
+import { Library } from './library.js';
+import { handleLibrary, isLibraryRoute, TrailerProxy } from './library-http.js';
 import { log } from './log.js';
 import { Store } from './store.js';
 import { displayNameOf, HaUsers, identify, type HaUser, type IdentifyOptions } from './user.js';
@@ -47,6 +49,7 @@ export interface App {
   users: HaUsers;
   jellyfin: Jellyfin;
   artwork: Artwork;
+  library: Library;
   /** `jamfin_event` events (and link_account results) from HA, for the account and TV modules. */
   jamfinEvents: EventEmitter;
   tvs(): JamfinTv[];
@@ -142,6 +145,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     },
   });
 
+  const library = new Library({ jellyfin, store });
+  const trailers = new TrailerProxy();
+
   const hub = new Hub({
     tvs: () => tvs,
     states: () => states,
@@ -210,7 +216,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         const isAdmin = await users.isAdmin(me.user.id).catch(() => false);
         return json(res, 200, { user: { id: me.user.id, name: me.displayName, isAdmin }, account: store.publicAccount(me.user.id) });
       }
-      if (route.startsWith('/api/library/')) return json(res, 501, { error: 'not_implemented' }); // task 2
+      if (isLibraryRoute(route)) return handleLibrary(req, res, route, { haUserId: me.user.id, deviceName: me.displayName }, { library, trailers });
       if (route.startsWith('/art/')) {
         const r = parseArtRequest(route, new URL(req.url ?? '/', 'http://localhost').searchParams);
         if (!r) return json(res, 404, { error: 'not_found' });
@@ -275,6 +281,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     users,
     jellyfin,
     artwork,
+    library,
     jamfinEvents,
     tvs: () => tvs,
     close: async () => {

@@ -79,8 +79,9 @@ describe('ingress end to end', () => {
     good.close();
   });
 
-  it('library endpoints are stubs (501) until task 2', async () => {
+  it('library endpoints are served behind the guard (unlinked → 403 not_linked; see library.test.ts)', async () => {
     const r = await ingressRequest(s.url('/api/library/views'), { user: ADA });
-    expect(r.status).toBe(501);
+    expect(r.status).toBe(403);
+    expect(r.json()).toEqual({ error: 'not_linked' });
   });
 });

@@ -122,3 +122,6 @@ export type ClientMessage =
   | { type: 'tv.command'; id?: number | string; command: TvCommand; position?: number }
   | { type: 'movienight.joinUrl'; id?: number | string }
   | { type: string; id?: number | string; [k: string]: unknown };
+
+// Library REST shapes (/api/library/*), kept in their own file.
+export type * from './library-types.js';

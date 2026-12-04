@@ -1,5 +1,5 @@
 // Generated media for the fake Jellyfin: PNG images (a colour per item, a lighter band) and trailer byte blobs that
-// start like an MP4 or WebM file (not decodable video; enough for Range and proxy tests).
+// start like an MP4, WebM or MKV file (not decodable video; enough for Range and proxy tests).
 import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 
@@ -57,15 +57,15 @@ export function colourOf(id: string): [number, number, number] {
   return [40 + (h[0]! % 150), 40 + (h[1]! % 150), 40 + (h[2]! % 150)];
 }
 
-/** Trailer bytes: an MP4 `ftyp` box (or the WebM EBML magic) then deterministic filler. */
-export function makeTrailer(id: string, container: 'mp4' | 'webm', size = 64 * 1024): Buffer {
+/** Trailer bytes: an MP4 `ftyp` box (or the WebM / Matroska EBML magic) then deterministic filler. */
+export function makeTrailer(id: string, container: 'mp4' | 'webm' | 'mkv', size = 64 * 1024): Buffer {
   const head =
     container === 'mp4'
       ? Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom', 'latin1'), Buffer.from([0, 0, 2, 0]), Buffer.from('isomiso2', 'latin1')])
       : Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
   const out = Buffer.alloc(size);
   head.copy(out);
-  const seed = createHash('sha256').update(id).digest();
+  const seed = createHash('sha256').update(`${id}:${container}`).digest();
   for (let i = head.length; i < size; i++) out[i] = seed[i % seed.length]! ^ (i & 0xff);
   return out;
 }
