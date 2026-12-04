@@ -1,0 +1,80 @@
+// Shared pieces of the TV remote (the On the TV page and the desktop rail): the position now (extrapolated from
+// position + updatedAt while playing), labels, the bias light words, and sending a tv.* command with a quiet
+// error line.
+import { esc } from './dom';
+import { clock } from './format';
+import { tvMessage } from './play';
+import type { ClientMessage, TvItem, TvState } from './types';
+import { request } from './ws';
+
+/** Seconds into the media now (moves while playing). */
+export function positionNow(tv: TvState | null): number {
+  if (!tv || tv.position === null) return 0;
+  let p = tv.position;
+  if (tv.playing && tv.updatedAt) {
+    const at = Date.parse(tv.updatedAt);
+    if (Number.isFinite(at)) p += Math.max(0, (Date.now() - at) / 1000);
+  }
+  return tv.duration ? Math.min(p, tv.duration) : p;
+}
+
+/** 00:31:12 */
+export function hms(s: number): string {
+  const t = Math.max(0, Math.floor(s));
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(Math.floor(t / 3600))}:${p(Math.floor((t % 3600) / 60))}:${p(t % 60)}`;
+}
+export { clock };
+
+/** Something is on the TV (a film, an episode, a trailer). */
+export const hasMedia = (tv: TvState | null): tv is TvState & { item: TvItem } => !!tv && tv.available && !!tv.item;
+
+export function titleOf(tv: TvState): string {
+  const it = tv.item;
+  if (!it?.title) return tv.activeProfile?.name ? `${tv.activeProfile.name} is watching something` : 'Something is playing';
+  return it.series ? `${it.series} · ${it.title}` : it.title;
+}
+
+/** "Ch 2 · The harbour" (or the year / kind when there are no chapters). */
+export function chapterLine(tv: TvState): string {
+  const c = tv.chapter !== null ? tv.chapters[tv.chapter] : undefined;
+  if (c) return `Ch ${tv.chapter! + 1} · ${c.name}`;
+  if (tv.kind === 'trailer' || tv.kind === 'preview') return 'Trailer';
+  return tv.item?.year ? String(tv.item.year) : '';
+}
+
+/** Kicker: PLAYING · AS ADA / PAUSED. */
+export function kicker(tv: TvState): string {
+  if (tv.paused) return 'PAUSED';
+  return tv.activeProfile?.name ? `PLAYING · AS ${tv.activeProfile.name.toUpperCase()}` : 'PLAYING';
+}
+
+export const BIAS_LABEL: Record<string, string> = { picture: 'Match the picture', film: 'Film colour', warm: 'Warm white' };
+export const BIAS_DESC: Record<string, string> = { picture: 'Follows the colours on screen', film: 'Holds this film’s colour', warm: 'Soft warm white behind the TV' };
+export const biasLabel = (m: string | null) => (m ? (BIAS_LABEL[m] ?? m[0]!.toUpperCase() + m.slice(1)) : '');
+export function biasLine(tv: TvState): string {
+  const b = tv.bias;
+  if (!b?.on) return 'Off';
+  return b.mode ? `On · ${BIAS_DESC[b.mode] ?? biasLabel(b.mode)}` : 'On';
+}
+
+const SEGMENTS: Record<string, string> = { intro: 'intro', recap: 'recap', credits: 'credits', preview: 'preview', commercial: 'ad', intermission: 'intermission' };
+export const segmentLabel = (kind: string) => `Skip ${SEGMENTS[kind] ?? kind}`;
+
+/** A bias switch (role=switch). */
+export function switchHtml(on: boolean, label: string, attrs = ''): string {
+  return `<button type="button" class="switch" role="switch" aria-checked="${on}" aria-label="${esc(label)}" ${attrs}><span></span></button>`;
+}
+
+/** Send a TV command; resolves with a friendly error line or null. */
+export async function send(msg: ClientMessage): Promise<string | null> {
+  const r = await request(msg);
+  return r.ok ? null : tvMessage(r.code, r.error);
+}
+
+/** Show a quiet line for a few seconds (empty = hidden). */
+export function quiet(line: HTMLElement, text: string | null) {
+  line.textContent = text ?? '';
+  clearTimeout(Number(line.dataset.t ?? 0));
+  if (text) line.dataset.t = String(window.setTimeout(() => (line.textContent = ''), 8000));
+}

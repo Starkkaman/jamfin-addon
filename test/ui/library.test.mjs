@@ -59,7 +59,7 @@ after(async () => {
 });
 
 describe('shell', () => {
-  test('nav entries and the B routes (#/tv, #/night, #/accounts) mount placeholders', async () => {
+  test('nav entries and the B routes (#/tv, #/night, #/accounts) mount their views', async () => {
     const { page, errors, close } = await open('ada', '#/');
     for (const [hash, title, nav] of [['#/tv', 'On the TV', 'tv'], ['#/night', 'Movie night', 'night'], ['#/accounts', 'Accounts', 'accounts']]) {
       await page.locator(`.bnav a[href="${hash}"]`).click();

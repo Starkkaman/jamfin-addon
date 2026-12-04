@@ -71,6 +71,11 @@ const MESSAGES: Record<string, string> = {
   timeout: 'The TV didn’t answer in time.',
 };
 
+/** Friendly line for a TV command refusal (quiet inline text). */
+export function tvMessage(code: string, error?: string): string {
+  return MESSAGES[code] ?? (error || 'The TV couldn’t do that.');
+}
+
 export type PlayOutcome = { ok: true } | { ok: false; busy: true } | { ok: false; busy: false; code: string; message: string };
 
 /** Ask the TV to play. Resolves with the outcome; a busy refusal also raises the alert. */

@@ -23,6 +23,11 @@ export interface FakeHaOptions extends DemoHomeOptions {
   onLinkAccount?: (call: { code: string; profile: string; requester: string }) => Promise<string> | string;
   /** Delay before the link_account result event (default 50 ms): the person on the sofa answering. */
   linkDelayMs?: number;
+  /**
+   * Test control over HTTP (UI tests run the fake as a separate process): POST /__fake/control with JSON
+   * {op: 'patch', entity_id, attributes?, state?} | {op: 'linkResult', result}. Off unless set.
+   */
+  control?: boolean;
 }
 
 /** What the simulated TV answers to link_account; 'none' never answers (the add-on's own deadline applies). */
@@ -459,7 +464,34 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
     }
   };
 
-  const server = http.createServer((_req, res) => {
+  const control = (body: Record<string, unknown>): boolean => {
+    if (body.op === 'patch' && typeof body.entity_id === 'string' && states.has(body.entity_id)) {
+      const attrs = typeof body.attributes === 'object' && body.attributes !== null ? (body.attributes as Record<string, unknown>) : {};
+      patch(body.entity_id, attrs, typeof body.state === 'string' ? body.state : undefined);
+      return true;
+    }
+    if (body.op === 'linkResult' && typeof body.result === 'string') {
+      fake.linkResult = body.result as LinkResult;
+      return true;
+    }
+    return false;
+  };
+  const server = http.createServer((req, res) => {
+    if (opts.control && req.method === 'POST' && req.url === '/__fake/control') {
+      let raw = '';
+      req.setEncoding('utf8');
+      req.on('data', (d: string) => (raw += d));
+      req.on('end', () => {
+        let ok = false;
+        try {
+          ok = control(JSON.parse(raw) as Record<string, unknown>);
+        } catch {
+          ok = false;
+        }
+        res.writeHead(ok ? 200 : 400, { 'content-type': 'application/json' }).end(JSON.stringify(ok));
+      });
+      return;
+    }
     res.writeHead(404).end();
   });
   const wss = new WebSocketServer({ noServer: true });

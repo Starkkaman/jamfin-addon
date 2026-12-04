@@ -91,13 +91,13 @@ server/ — Node 22 + TS (ws)
           join URL only to the asker: not in broadcasts, logs or /data)
 
 web/ — Vite + TS, no framework (base './' for ingress)
-  index.html — #app host; src/main.ts — entry: theme, routes (registerRoute), websocket, shell
+  index.html — #app host; src/main.ts — entry: theme, routes (registerRoute), websocket, shell, desktop TV rail
   src/app.css — night Hi-Fi / day tokens (data-mode), shell (top bar, TV strip, bottom nav; ≥ 1024 px: left rail +
                 content + right "On the TV" rail), cards, browser, detail, trailer
   src/router.ts — hash router (#/<name>/<arg>?<query>), registerRoute, View (title/back/strip/nav, update in place)
   src/shell.ts — app shell: user chip (linked / guest / link), TV strip (→ #/tv), busy alert slot, nav, desktop rails;
                  setTvRail() for task B
-  src/ws.ts — /api/ws client: hello, account.status, TV pushes, reconnect, request() → result
+  src/ws.ts — /api/ws client: hello, account.status, TV pushes, reconnect, request() → result, refreshAccount()
   src/api.ts — /api/library/* REST helper (relative URLs, dev ?as= passthrough), friendly error lines
   src/play.ts — tv.play + the busy alert (Got it → next play sends force: true), quiet error lines
   src/theme.ts — day / night: auto (prefers-color-scheme) + setting (localStorage), themeControl()
@@ -109,7 +109,17 @@ web/ — Vite + TS, no framework (base './' for ingress)
   src/views/item.ts — #/item/:id film / series (seasons → episodes) / season / episode / collection detail
   src/views/trailer.ts — #/trailer/:itemId?t= trailer player (<video> → api/trailer/<id>), more trailers
   src/views/search.ts — #/search?q= grouped results
-  src/views/placeholders.ts — #/tv, #/night, #/accounts placeholders (task 6 replaces them; theme setting for now)
+  src/views/tv.ts — #/tv On the TV remote: header, readout (extrapolated), chapter-tick scrubber (seek on release),
+                   transport, Skip <segment>, bias block (only when available), Chapters / Audio / Subtitles lists,
+                   Stop; idle card; phone = one screen (list scrolls inside) unless too short
+  src/views/night.ts — #/night movie night (gold): setup → night.start; live phases (lobby / reveal / match /
+                       countdown / tie / bracket / champion), host keys (admins / host), join → new tab (URL never
+                       in the page), champion → tv.play
+  src/views/accounts.ts — #/accounts status card, link via the TV (account.progress pushes + countdown), code and
+                          password fallbacks (password field cleared), unlink with confirmation, admin list + guest,
+                          theme setting
+  src/remote.ts — shared remote helpers: position now, labels, bias words, send() with a quiet error line
+  src/tvrail.ts — desktop right rail via setTvRail (compact remote: art, progress, −10 / play / +30, pickers, bias)
   src/types.ts — wire types re-exported from server/src/protocol.ts
   public/fonts/ — Jost + IBM Plex Mono woff2 with OFL licence files (bundled, no CDN)
   vite.config.ts — dev server on 127.0.0.1, proxy /api (+ws) and /art → server
@@ -146,12 +156,19 @@ test/fake-ha/ — fake Home Assistant for dev and tests
                   simulated OK), set_bias; media_player transport (position moves), select (chapter seeks), buttons
                   (chapters, skip segment, go home); hooks failService, authListFails, dropClients, addEntity
   src/ingress.ts — ingress simulation: requests/websockets from the proxy address with X-Remote-User-* headers
-  src/main.ts — standalone runner for npm run dev
+  src/main.ts — standalone runner for npm run dev (FAKE_HA_CONTROL=1: POST /__fake/control patches entities and
+                sets the TV's link answer, for UI tests)
 
 test/ui/ — Playwright UI tests (run: pw-node --test --test-concurrency=1 test/ui/*.test.mjs)
-  stack.mjs — fake Jellyfin + fake HA + server (dev) + Vite on JAMFIN_UI_PORT_BASE (19000); page(as), link(), command()
+  stack.mjs — fake Jellyfin + fake HA + server (dev) + Vite on JAMFIN_UI_PORT_BASE (19000); page(as), link(), command(),
+              fakeHa() (test control), authorizeCode(); startStack({env}) e.g. FAKE_HA_BIAS / JAMFIN_GUEST_USER
   library.test.mjs — shell, home, browser (tabs/sort/filters/A–Z/paging/URL), detail, busy alert, trailer 206,
                      overflow 360/390/411/1280, text ≥ 12 px / targets ≥ 44 px, day / night
+  remote.test.mjs — On the TV (transport, scrubber seek, chapters/audio/subs, skip, bias, stop/idle), desktop rail,
+                    movie night (setup fields, join tab without the URL in the page, phases, host keys, champion
+                    play), layout rules for the B screens, 360×720 fit
+  accounts.test.mjs — link via the TV (declined / timeout / waiting + cancel / approved), code, password (cleared),
+                      unlink, admin list + guest section
 
 tools/dev.mjs — npm run dev: fake Jellyfin + fake HA + server (tsx watch) + Vite
 tools/smoke.mjs — dev stack smoke test (spare ports; health, Vite shell, hello through the Vite proxy)
