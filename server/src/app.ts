@@ -211,8 +211,12 @@ export async function startApp(opts: AppOptions): Promise<App> {
     const name = String(e.data.event ?? '');
     log.debug(`jamfin event ${name}`);
     jamfinEvents.emit('event', e);
-    // v1.4: the link result is a jamfin_event with flat data {event: link_account, result, profile, requester}.
-    if (name === 'link_account') jamfinEvents.emit('link_account', { ...e.data, device_id: e.data.device_id ?? null });
+    // v1.4: the link result is a jamfin_event {device_id, jamfin_id, event: link_account, data: {result, profile, requester}}
+    // (jamfin-ha nests the moment's fields under `data`; accept a flat shape too).
+    if (name === 'link_account') {
+      const inner = e.data.data && typeof e.data.data === 'object' ? (e.data.data as Record<string, unknown>) : e.data;
+      jamfinEvents.emit('link_account', { ...inner, device_id: e.data.device_id ?? null });
+    }
   };
   await ha.subscribeEvents(JAMFIN_EVENT, onJamfin);
 

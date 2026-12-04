@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- Fix: linking through the TV now finishes when you press Link on the TV (the add-on read the result event in the wrong shape; it also checks Quick Connect directly now, so a missed event can't leave it waiting).
+- A TV that can't find the chosen profile shows a clear message.
+
 ## 0.1.0
 
 First release: a Home Assistant sidebar panel for Jamfin, the Jellyfin client for Android TV.

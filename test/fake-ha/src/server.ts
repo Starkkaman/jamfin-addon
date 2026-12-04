@@ -319,11 +319,11 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
           fake.linkRequests.push(req);
           const answer = fake.linkResult;
           // Like Jamfin: the action returns at once ({status: prompted, timeout_s}); the person's answer comes later
-          // as jamfin_event {event: link_account, result, profile, requester}.
+          // as jamfin_event {device_id, jamfin_id, event: link_account, data: {result, profile (undashed, as Jamfin may echo it), requester}}, like jamfin-ha.
           setTimeout(() => {
             void Promise.resolve(opts.onLinkAccount ? opts.onLinkAccount(req) : simulateTv(tv, req, answer)).then((result) => {
               if (result === 'none') return;
-              broadcast('jamfin_event', { device_id: tv.deviceId, event: 'link_account', result, profile: req.profile, requester: req.requester });
+              broadcast('jamfin_event', { device_id: tv.deviceId, jamfin_id: tv.deviceId, event: 'link_account', data: { result, profile: String(req.profile).replace(/-/g, ''), requester: req.requester } });
             });
           }, opts.linkDelayMs ?? 50);
           return { status: 'prompted', timeout_s: 60 };

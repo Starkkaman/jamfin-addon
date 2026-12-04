@@ -453,7 +453,9 @@ export class Accounts {
     let settled = false;
     const promise = new Promise<string>((resolve, reject) => {
       const onEvent = (d: Record<string, unknown>) => {
-        if (!isObj(d) || d.profile !== profile || d.requester !== requester) return;
+        // Profile ids may come back dashed or not, in any case (Jellyfin GUIDs).
+        const norm = (v: unknown) => (typeof v === 'string' ? v.replace(/-/g, '').toLowerCase() : '');
+        if (!isObj(d) || norm(d.profile) !== norm(profile) || d.requester !== requester) return;
         if (d.device_id && d.device_id !== tvId) return;
         done();
         resolve(typeof d.result === 'string' && TV_RESULTS.includes(d.result) ? d.result : 'error');
@@ -481,6 +483,9 @@ export class Accounts {
     return {
       promise,
       cancel: () => cleanup(),
+      /** Settle as approved (Quick Connect already reports the code authorized; the event may be late or lost). */
+      approve: () => { if (!settled) settle('approved'); },
+      get settled() { return settled; },
       /** Start the deadline (the prompt's timeout + grace): no event by then counts as `timeout`. */
       arm: (promptMs: number) => {
         if (settled) return;
@@ -533,6 +538,17 @@ export class Accounts {
       const promptMs = typeof r.timeout_s === 'number' && r.timeout_s > 0 && r.timeout_s <= 600 ? r.timeout_s * 1000 : this.timings.tvPromptMs;
       wait.arm(promptMs);
       this.push(ctx, t, 'tv', { state: 'waiting_tv', deadline: new Date(Date.now() + promptMs).toISOString() });
+      // Don't depend on the event alone: poll Quick Connect while the TV asks; Authenticated means the TV approved.
+      void (async () => {
+        while (!wait.settled && !signal.aborted) {
+          try { await sleep(this.timings.pollMs, signal); } catch { return; }
+          if (wait.settled) return;
+          try {
+            const st = await abortable(session.quickConnectState(qc.Secret), signal);
+            if (st?.Authenticated) { wait.approve(); return; }
+          } catch { /* transient or expired: the event / deadline decide */ }
+        }
+      })();
       const result = await wait.promise;
       if (result !== 'approved') throw new LinkError(result as AccountErrorCode);
       this.push(ctx, t, 'tv', { state: 'authorizing' });
