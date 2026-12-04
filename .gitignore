@@ -1,7 +1,11 @@
 node_modules/
 dist/
-.DS_Store
-docs/design/
-.claude/
+.vite/
 coverage/
 *.log
+.env
+.DS_Store
+# Private design reference (local mockups only): never committed
+docs/design/
+.dev-data/
+.claude/

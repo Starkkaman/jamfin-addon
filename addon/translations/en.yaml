@@ -1,0 +1,16 @@
+configuration:
+  log_level:
+    name: Log level
+    description: >-
+      How much Jamfin writes to the add-on log: trace and debug for troubleshooting, info for normal use,
+      warning or error to keep it quiet. Jellyfin tokens are never written to the log.
+  jellyfin_url:
+    name: Jellyfin server URL
+    description: >-
+      Only needed when the Jamfin integration doesn't report its server yet (Jamfin protocol before 1.4), for
+      example http://<server address>:8096. Leave empty to use the server the TV is signed in to.
+  guest_user:
+    name: Guest Jellyfin user
+    description: >-
+      Optional. The Jellyfin user name whose library Home Assistant users see before they link their own account.
+      Leave empty to show nothing until they link.

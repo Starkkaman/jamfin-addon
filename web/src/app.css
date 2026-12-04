@@ -1,0 +1,37 @@
+/* Placeholder shell styles (the real UI arrives in tasks 5/6). Theme tokens only, switched by data-mode. */
+:root[data-mode='night'] {
+  --bg: #121212;
+  --fg: #f2efe8;
+  --muted: #a9a49a;
+  --line: #2c2c2c;
+}
+:root[data-mode='day'] {
+  --bg: #f4f1ea;
+  --fg: #1b1b1b;
+  --muted: #5d5a54;
+  --line: #d8d3c8;
+}
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.4 system-ui, sans-serif;
+}
+.shell {
+  padding: 24px;
+}
+h1 {
+  font-size: 24px;
+  margin: 0 0 12px;
+}
+.status {
+  color: var(--muted);
+  font-size: 15px;
+}
+.hello {
+  border: 1px solid var(--line);
+  padding: 12px;
+  font-size: 13px;
+  white-space: pre-wrap;
+}
