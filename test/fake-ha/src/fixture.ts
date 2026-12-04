@@ -49,6 +49,12 @@ export const DEMO_PROFILES = [
   { id: hexId('user:bram'), name: 'Bram', picture: null },
 ];
 
+/** The Jellyfin item id of the film the demo TV plays (The Lantern Keeper in the fake Jellyfin). */
+export const DEMO_PLAYING_ITEM = hexId('film:The Lantern Keeper');
+
+/** The two films of the demo movie night matchup (Demo Library ids). */
+export const DEMO_NIGHT_FILMS: [string, string] = [hexId('film:The Lantern Keeper'), hexId('film:The Copper Orchard')];
+
 export const DEMO_THEMES = ['Harbour night', 'Clockwork classics', 'Rainy Sunday'];
 export const DEMO_JOIN_URL = 'http://demo-tv.invalid:8097/join/DEMO42';
 
@@ -200,6 +206,7 @@ export function buildDemoHome(opts: DemoHomeOptions = {}): DemoHome {
           ? {
               friendly_name: name,
               media_title: 'The Lantern Keeper',
+              media_content_id: DEMO_PLAYING_ITEM,
               media_content_type: 'movie',
               media_duration: 6240,
               media_position: 2520,
@@ -215,8 +222,18 @@ export function buildDemoHome(opts: DemoHomeOptions = {}): DemoHome {
       ),
     );
     const s = (key: string, state: string, attrs: Record<string, unknown> = {}) => states.push(makeState(`${key.split('.')[0]}.${slug}_${key.split('.')[1]}`, state, attrs));
-    s('sensor.playback', on ? 'playing' : 'idle', { app_state: on ? 'foreground' : null, title: on ? 'The Lantern Keeper' : null, kind: on ? 'film' : null, private: false });
-    s('sensor.profile', on ? 'Ada' : 'unknown');
+    s('sensor.playback', on ? 'playing' : 'idle', {
+      app_state: on ? 'foreground' : null,
+      title: on ? 'The Lantern Keeper' : null,
+      kind: on ? 'film' : null,
+      series: null,
+      private: false,
+      preview_state: null,
+      preview_kind: null,
+      preview_title: null,
+    });
+    // Protocol 1.4: profiles / active_profile / server on the media player and on the profile sensor.
+    s('sensor.profile', on ? 'Ada' : 'unknown', { ...v14Attrs });
     s('sensor.media_kind', on ? 'film' : 'none');
     s('sensor.chapter', on ? 'The harbour' : 'unknown', { index: on ? 1 : null, start: on ? 600 : null, count: on ? CHAPTERS.length : 0 });
     s('sensor.segment', 'none', { start: null, end: null, action: null });

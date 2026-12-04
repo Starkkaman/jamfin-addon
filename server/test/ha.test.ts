@@ -33,7 +33,9 @@ describe('HA client vs the fake HA', () => {
       .callService('jamfin', 'play_item', { config_entry_id: entry(), jellyfin_item_id: 'abc', profile: DEMO_PROFILES[1]!.id })
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(HaError);
-    expect(err).toMatchObject({ translationKey: 'busy_other_profile', placeholders: { profile_name: 'Ada', title: 'The Lantern Keeper', position_s: 2520 } });
+    // As jamfin-ha raises it: `command_<code>`, position_s (seconds, where the film is now) + position (clock).
+    expect(err).toMatchObject({ translationKey: 'command_busy_other_profile', placeholders: { profile_name: 'Ada', title: 'The Lantern Keeper', position_s: expect.any(Number) } });
+    expect((err as HaError).placeholders!.position_s).toBeGreaterThanOrEqual(2520);
     await client.callService('jamfin', 'play_item', { config_entry_id: entry(), jellyfin_item_id: 'abc', profile: DEMO_PROFILES[1]!.id, force: true });
     expect(ha.getState('media_player.demo_tv')!.attributes.active_profile).toEqual({ id: DEMO_PROFILES[1]!.id, name: 'Bram' });
   });

@@ -47,6 +47,7 @@ export async function startStack(
     jellyfinUrl: jf.url,
     tvs: opts.tvs ?? 1,
     titleOf: (id) => jf.library.items.get(id)?.Name,
+    hasTrailer: (id) => (jf.library.items.get(id)?.localTrailerIds?.length ?? 0) > 0,
     ...opts.ha,
   });
   const dataDir = await tempDir();

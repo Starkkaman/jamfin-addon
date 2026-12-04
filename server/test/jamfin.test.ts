@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HaDevice, HaEntity, HaState } from '../src/ha-types.js';
-import { discoverTvs, featuresOf, joinUrlOf, serverUrlOf, tvState } from '../src/jamfin.js';
+import { discoverTvs, featuresOf, joinUrlOf, serverUrlOf } from '../src/jamfin.js';
 import { buildDemoHome, DEMO_JOIN_URL } from '../../test/fake-ha/src/fixture.js';
 
 function load(opts: Parameters<typeof buildDemoHome>[0] = {}) {
@@ -40,64 +40,39 @@ describe('Jamfin device discovery', () => {
   });
 });
 
-describe('TV state normalisation', () => {
-  it('normalises the playing demo TV', () => {
+describe('features and on-demand attributes', () => {
+  it('protocol 1.4 detected from the media player; server URL from server.url', () => {
     const { tvs, states } = load();
-    const s = tvState(tvs[0]!, states);
-    expect(s).toMatchObject({ available: true, power: 'on', app: 'foreground', playerState: 'playing' });
-    expect(s.media).toMatchObject({ title: 'The Lantern Keeper', kind: 'film', position: 2520, duration: 6240, playing: true, paused: false });
-    expect(s.chapters.items).toHaveLength(4);
-    expect(s.chapters.current).toBe(1);
-    expect(s.audio.options).toHaveLength(2);
-    expect(s.subtitles.current).toBe('Off');
-    expect(s.segment).toBeNull();
-    expect(s.activeProfile?.name).toBe('Ada');
-    expect(s.profiles.map((p) => p.name)).toEqual(['Ada', 'Bram']);
-    expect(s.server).toEqual({ id: expect.any(String), name: 'Demo Library' });
-    expect(s.features).toEqual({ v14: true, bias: false });
-    expect(s.movieNight).toMatchObject({ phase: 'idle', joinable: false });
+    expect(featuresOf(tvs[0]!, states)).toEqual({ v14: true, bias: false });
+    expect(serverUrlOf(tvs[0]!, states)).toBe('http://jellyfin.invalid:8096');
   });
 
-  it('protocol v1.3: no profiles/server, v14 off; server URL unknown', () => {
+  it('protocol 1.4 read from the profile sensor when the media player lacks it', () => {
+    const { tvs, states } = load();
+    const mp = states.get('media_player.demo_tv')!;
+    const { profiles: _p, active_profile: _a, server: _s, ...rest } = mp.attributes;
+    states.set(mp.entity_id, { ...mp, attributes: rest });
+    expect(featuresOf(tvs[0]!, states).v14).toBe(true);
+    expect(serverUrlOf(tvs[0]!, states)).toBe('http://jellyfin.invalid:8096');
+  });
+
+  it('protocol v1.3: v14 off; server URL unknown', () => {
     const { tvs, states } = load({ v14: false });
-    const s = tvState(tvs[0]!, states);
-    expect(s.features.v14).toBe(false);
-    expect(s.profiles).toEqual([]);
-    expect(s.activeProfile).toBeNull();
+    expect(featuresOf(tvs[0]!, states).v14).toBe(false);
     expect(serverUrlOf(tvs[0]!, states)).toBeNull();
   });
 
   it('bias feature from protocol 1.5', () => {
     const { tvs, states } = load({ bias: true });
     expect(featuresOf(tvs[0]!, states).bias).toBe(true);
-    expect(tvState(tvs[0]!, states).bias).toMatchObject({ available: true, modes: ['picture', 'film', 'warm'] });
   });
 
-  it('strips join_url from the movie night state; joinUrlOf reads it on demand', () => {
+  it('joinUrlOf reads the movie night join URL on demand', () => {
     const { tvs, states } = load();
     const id = 'sensor.demo_tv_movie_night';
     const cur = states.get(id)!;
-    states.set(id, { ...cur, state: 'lobby', attributes: { ...cur.attributes, join_url: DEMO_JOIN_URL, host: 'Ada' } });
-    const s = tvState(tvs[0]!, states);
-    expect(s.movieNight.phase).toBe('lobby');
-    expect(s.movieNight.joinable).toBe(true);
-    expect(s.movieNight.attrs.host).toBe('Ada');
-    expect(JSON.stringify(s)).not.toContain('join_url');
-    expect(JSON.stringify(s)).not.toContain('DEMO42');
+    expect(joinUrlOf(tvs[0]!, states)).toBeNull();
+    states.set(id, { ...cur, state: 'lobby', attributes: { ...cur.attributes, join_url: DEMO_JOIN_URL } });
     expect(joinUrlOf(tvs[0]!, states)).toBe(DEMO_JOIN_URL);
-  });
-
-  it('never exposes the server URL or addresses', () => {
-    const { tvs, states } = load();
-    expect(serverUrlOf(tvs[0]!, states)).toBe('http://jellyfin.invalid:8096');
-    expect(JSON.stringify(tvState(tvs[0]!, states))).not.toContain('jellyfin.invalid');
-  });
-
-  it('off and unavailable TVs', () => {
-    const { tvs, states } = load({ tvs: 2 });
-    const off = tvState(tvs[0]!, states); // Demo Projector
-    expect(off).toMatchObject({ power: 'off', media: null, audio: { options: [], current: null } });
-    states.delete('media_player.demo_projector');
-    expect(tvState(tvs[0]!, states)).toMatchObject({ available: false, power: 'unavailable' });
   });
 });

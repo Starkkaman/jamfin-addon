@@ -1,8 +1,8 @@
 // The Jamfin integration as seen through Home Assistant: discovery of the Jamfin TV device(s) from the entity
-// registry (platform "jamfin": the media_player plus its siblings by device_id) and normalisation of their entity
-// states into the browser's TvState. The movie night join_url is stripped here; joinUrlOf() reads it on demand.
+// registry (platform "jamfin": the media_player plus its siblings by device_id), feature detection and attribute
+// helpers. The browser-facing TvState is built in tv-state.ts; joinUrlOf() reads the movie night join URL on demand.
 import type { HaDevice, HaEntity, HaState } from './ha-types.js';
-import type { BiasState, Chapter, Features, MovieNightState, NowPlaying, TrackOptions, TvProfile, TvState, TvSummary } from './protocol.js';
+import type { Features, TvSummary } from './protocol.js';
 
 export const PLATFORM = 'jamfin';
 
@@ -50,18 +50,18 @@ export function discoverTvs(entities: HaEntity[], devices: HaDevice[]): JamfinTv
   return tvs.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
-const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const UNAVAILABLE = new Set(['unavailable', 'unknown']);
+export const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+export const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+export const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+export const UNAVAILABLE = new Set(['unavailable', 'unknown']);
 
-function entityState(tv: JamfinTv, states: Map<string, HaState>, key: string): HaState | undefined {
+export function entityState(tv: JamfinTv, states: Map<string, HaState>, key: string): HaState | undefined {
   const id = tv.entities[key];
   return id ? states.get(id) : undefined;
 }
 
 /** A protocol 1.4+ attribute: on the media player, else on the profile sensor. */
-function v14Attr(tv: JamfinTv, states: Map<string, HaState>, name: string): unknown {
+export function v14Attr(tv: JamfinTv, states: Map<string, HaState>, name: string): unknown {
   const mp = states.get(tv.mediaPlayer);
   if (mp && name in mp.attributes) return mp.attributes[name];
   return entityState(tv, states, 'sensor.profile')?.attributes[name];
@@ -81,102 +81,9 @@ export function featuresOf(tv: JamfinTv | undefined, states: Map<string, HaState
   };
 }
 
-function tracks(s: HaState | undefined): TrackOptions {
-  if (!s || UNAVAILABLE.has(s.state)) return { options: [], current: null };
-  const options = Array.isArray(s.attributes.options) ? s.attributes.options.filter((o): o is string => typeof o === 'string') : [];
-  return { options, current: options.includes(s.state) ? s.state : null };
-}
-
-function chapters(tv: JamfinTv, states: Map<string, HaState>): { current: number | null; items: Chapter[] } {
-  const sel = entityState(tv, states, 'select.chapter');
-  const raw = sel && !UNAVAILABLE.has(sel.state) && Array.isArray(sel.attributes.chapters) ? sel.attributes.chapters : [];
-  const items: Chapter[] = raw.filter(isObj).map((c, i) => ({ name: str(c.name) ?? `Chapter ${i + 1}`, start: num(c.start) ?? 0 }));
-  const sensor = entityState(tv, states, 'sensor.chapter');
-  return { current: items.length ? num(sensor?.attributes.index) : null, items };
-}
-
-function media(mp: HaState | undefined): NowPlaying | null {
-  if (!mp) return null;
-  const a = mp.attributes;
-  const active = ['playing', 'paused', 'buffering'].includes(mp.state);
-  if (!active && !str(a.media_title)) return null;
-  return {
-    title: str(a.media_title),
-    series: str(a.media_series_title),
-    kind: str(a.kind),
-    position: num(a.media_position),
-    positionAt: str(a.media_position_updated_at),
-    duration: num(a.media_duration),
-    paused: mp.state === 'paused',
-    playing: mp.state === 'playing',
-    image: str(a.entity_picture),
-    private: a.private === true,
-  };
-}
-
-function movieNight(s: HaState | undefined): MovieNightState {
-  if (!s || UNAVAILABLE.has(s.state)) return { phase: 'idle', joinable: false, attrs: {} };
-  const { join_url: joinUrl, ...rest } = s.attributes;
-  // Only the attributes the integration defines for the game (no HA bookkeeping like friendly_name/icon).
-  delete rest.friendly_name;
-  delete rest.icon;
-  return { phase: s.state, joinable: typeof joinUrl === 'string' && joinUrl.length > 0, attrs: rest };
-}
-
-function profiles(v: unknown): TvProfile[] {
-  if (!Array.isArray(v)) return [];
-  return v.filter(isObj).flatMap((p) => {
-    const id = str(p.id);
-    return id ? [{ id, name: str(p.name) ?? id, picture: str(p.picture) }] : [];
-  });
-}
-
-function bias(v: unknown): BiasState | null {
-  if (!isObj(v)) return null;
-  return {
-    available: v.available === true,
-    on: v.on === true,
-    mode: str(v.mode),
-    modes: Array.isArray(v.modes) ? v.modes.filter((m): m is string => typeof m === 'string') : [],
-    brightness: num(v.brightness),
-  };
-}
-
 export function tvSummary(tv: JamfinTv, states: Map<string, HaState>): TvSummary {
   const mp = states.get(tv.mediaPlayer);
   return { id: tv.id, name: tv.name, available: Boolean(mp && mp.state !== 'unavailable') };
-}
-
-/** The browser-facing state of one TV (no join_url, no server URL or addresses). */
-export function tvState(tv: JamfinTv, states: Map<string, HaState>): TvState {
-  const mp = states.get(tv.mediaPlayer);
-  const available = Boolean(mp && mp.state !== 'unavailable');
-  const playback = entityState(tv, states, 'sensor.playback');
-  const seg = entityState(tv, states, 'sensor.segment');
-  const active = v14Attr(tv, states, 'active_profile');
-  const server = v14Attr(tv, states, 'server');
-  return {
-    id: tv.id,
-    name: tv.name,
-    available,
-    power: !available ? 'unavailable' : mp!.state === 'off' ? 'off' : 'on',
-    app: str(playback?.attributes.app_state),
-    playerState: mp?.state ?? 'unavailable',
-    media: available ? media(mp) : null,
-    chapters: chapters(tv, states),
-    audio: tracks(entityState(tv, states, 'select.audio_track')),
-    subtitles: tracks(entityState(tv, states, 'select.subtitle_track')),
-    segment:
-      seg && !UNAVAILABLE.has(seg.state) && seg.state !== 'none'
-        ? { kind: seg.state, start: num(seg.attributes.start), end: num(seg.attributes.end), action: str(seg.attributes.action) }
-        : null,
-    activeProfile: isObj(active) && str(active.id) ? { id: str(active.id)!, name: str(active.name) ?? '' } : null,
-    profiles: profiles(v14Attr(tv, states, 'profiles')),
-    movieNight: movieNight(entityState(tv, states, 'sensor.movie_night')),
-    server: isObj(server) && str(server.id) ? { id: str(server.id)!, name: str(server.name) ?? '' } : null,
-    bias: bias(v14Attr(tv, states, 'bias')),
-    features: featuresOf(tv, states),
-  };
 }
 
 /** The movie night join URL (only for the browser that asks). */

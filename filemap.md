@@ -36,7 +36,17 @@ server/ — Node 22 + TS (ws)
               return_response, registries, users; HaError with translation key + placeholders)
   src/ha-types.ts — HA reply shapes (type-only)
   src/jamfin.ts — Jamfin device discovery (entity registry, platform jamfin: media_player + siblings by device_id, keyed
-                  `<domain>.<key>`), TvState normalisation (no join_url, no server URL), joinUrlOf, serverUrlOf, features
+                  `<domain>.<key>`), features (v1.4 attrs on the media player, else the profile sensor; bias), attribute
+                  helpers, joinUrlOf, serverUrlOf
+  src/tv-state.ts — browser TvState per TV (power, Jamfin open, transport, item + /art poster, position/updatedAt,
+                    chapters, audio/subtitles from selects, segment, profiles, film colour, bias, night; no join_url,
+                    no server URL) + Throttle (pushes ≤ 4/s)
+  src/tv.ts — TvControl: tv.* commands → jamfin.play_item (profile = linked/guest Jellyfin id, force, trailer; v1.3 and
+              needs_profiles fallback), media_player transport, jamfin.seek, chapter/skip buttons, select options,
+              jamfin.set_bias; integration error mapping (busy, not_in_foreground, offline, no_trailer)
+  src/movienight.ts — night state normaliser (no join_url) + night.* commands (start as host profile, control only for
+                      admins / the host, trailer, join → URL + name + stable colour to the asker only)
+  src/tv-protocol.ts — TV / movie night wire types (re-exported by protocol.ts)
   src/jellyfin.ts — Jellyfin REST client: per-HA-user MediaBrowser header (DeviceId jfha-<hash>), views/items/search/
                     resume/next up/detail/similar/seasons/episodes/trailers/playback info/images, Quick Connect,
                     AuthenticateByName, users/me; timeouts + JellyfinError kinds
@@ -44,14 +54,16 @@ server/ — Node 22 + TS (ws)
                    /data/cache), in-flight dedupe
   src/store.ts — /data/accounts.json (0600, {haUserId → account}, guest under "@guest") + /data/settings.json
                  (TV choice per user); atomic serialised writes; publicAccount() without token
-  src/hub.ts — /api/ws per browser: hello, TV state push (deduped), tv.select (per user, broadcast before disk),
-               tv.command passthrough (play/pause/play_pause/stop/seek), movienight.joinUrl (asker only), stubs
+  src/hub.ts — /api/ws per browser: hello, TV state push (throttled ≤ 4/s, deduped), tv.select (per user, broadcast
+               before disk), tv.* → TvControl, night.* → MovieNight, stubs (account.*)
   src/protocol.ts — wire types (type-only; the web app imports them)
   src/log.ts — levelled logger (JAMFIN_LOG_LEVEL)
   src/version.ts — version from server/package.json
   test/ — vitest: helpers.ts (fake stack on spare ports, link()), ingress, user (admin lookup), store (atomicity),
-          jellyfin (vs the fake), artwork (cache + proxy), jamfin (discovery + state), hub (hello, push, commands,
-          join_url, no token leak, two TVs), ha (client vs the fake HA)
+          jellyfin (vs the fake), artwork (cache + proxy), jamfin (discovery + features), hub (hello, push, commands,
+          no token leak, two TVs), ha (client vs the fake HA), tv-state (normaliser + throttle), tv (every command's
+          service call, busy, v1.3 fallback, bias, throttled pushes), movienight (start/control/permission/phases,
+          join URL only to the asker: not in broadcasts, logs or /data)
 
 web/ — Vite + TS, no framework (base './' for ingress)
   index.html, src/main.ts, src/app.css — shell page: connects to /api/ws and prints the hello (real UI: tasks 5/6)
@@ -72,9 +84,11 @@ test/fake-ha/ — fake Home Assistant for dev and tests
   src/fixture.ts — invented "Demo Home": HA users (Ada owner/admin, Bram, Cleo, Supervisor), 1–2 Jamfin TVs with
                    v1.3 entities (+ v1.4 profiles/active_profile/server, optional v1.5 bias), one non-Jamfin light
   src/server.ts — fake HA websocket: auth, get_states, subscribe_events, registries, config/auth/list, call_service
-                  (return_response) for jamfin play_item (profile/force → busy_other_profile), seek, browse,
-                  start_movie_night, movienight_control/trailer, link_account (→ jamfin_event after a simulated OK),
-                  set_bias; media_player/select/button; hooks failService, authListFails, dropClients, addEntity
+                  (return_response) for jamfin play_item (profile/force → command_busy_other_profile, trailer →
+                  command_no_trailer), seek (+ chapter), browse, start_movie_night (host profile), movienight_control
+                  (lobby → reveal → match → champion, end), movienight_trailer, link_account (→ jamfin_event after a
+                  simulated OK), set_bias; media_player transport (position moves), select (chapter seeks), buttons
+                  (chapters, skip segment, go home); hooks failService, authListFails, dropClients, addEntity
   src/ingress.ts — ingress simulation: requests/websockets from the proxy address with X-Remote-User-* headers
   src/main.ts — standalone runner for npm run dev (link_account authorizes Quick Connect in the fake Jellyfin)
 
