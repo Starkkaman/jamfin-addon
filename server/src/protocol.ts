@@ -113,7 +113,8 @@ export type ServerMessage =
   | { type: 'tv'; tvId: string; state: TvState | null }
   | { type: 'result'; id: number | string; ok: true; data?: unknown }
   | { type: 'result'; id: number | string; ok: false; code: string; error: string }
-  | { type: 'joinUrl'; id?: number | string; tvId: string; url: string | null };
+  | { type: 'joinUrl'; id?: number | string; tvId: string; url: string | null }
+  | AccountProgressMessage;
 
 export type TvCommand = 'play' | 'pause' | 'play_pause' | 'stop' | 'seek';
 
@@ -122,3 +123,87 @@ export type ClientMessage =
   | { type: 'tv.command'; id?: number | string; command: TvCommand; position?: number }
   | { type: 'movienight.joinUrl'; id?: number | string }
   | { type: string; id?: number | string; [k: string]: unknown };
+
+// --- Accounts (task 4) ---------------------------------------------------------------------------------------------
+// Commands: account.status, account.list (admin), account.linkViaTv {profileId}, account.linkViaCode,
+// account.linkViaPassword {username, password}, account.cancel, account.unlink, account.unlinkOther {haUserId} (admin).
+// The link commands take `guest: true` (admins, guest_user option set) to link the guest account instead.
+// No reply or push ever carries a Jellyfin token or a password.
+
+export type LinkMethod = 'tv' | 'code' | 'password';
+
+/** Error codes of the account commands (`result.code`). */
+export type AccountErrorCode =
+  | 'declined'
+  | 'timeout'
+  | 'busy'
+  | 'rate_limited'
+  | 'error'
+  | 'quick_connect_disabled'
+  | 'invalid_credentials'
+  | 'expired'
+  | 'cancelled'
+  | 'no_tv'
+  | 'not_supported'
+  | 'unknown_profile'
+  | 'not_linked'
+  | 'forbidden'
+  | 'guest_disabled'
+  | 'guest_mismatch'
+  | 'unknown_user'
+  | 'no_server'
+  | 'jellyfin_unreachable'
+  | 'bad_request';
+
+export interface AccountStatus {
+  linked: boolean;
+  jellyfinName: string | null;
+  serverName: string | null;
+  method: LinkMethod | null;
+  /** Unlinked and a guest account exists: browsing (read-only) as the guest. */
+  asGuest: boolean;
+}
+
+export interface AccountListEntry {
+  /** HA user id. */
+  id: string;
+  name: string;
+  isAdmin: boolean;
+  linked: boolean;
+  jellyfinName: string | null;
+  serverName: string | null;
+  method: LinkMethod | null;
+  linkedAt: string | null;
+}
+
+export interface GuestStatus {
+  /** The guest_user option (a Jellyfin user name) or null when unset (guest view off). */
+  configured: string | null;
+  linked: boolean;
+  jellyfinName: string | null;
+}
+
+/** account.list reply data. */
+export interface AccountList {
+  users: AccountListEntry[];
+  guest: GuestStatus;
+}
+
+/**
+ * Progress of a link flow, pushed to the browser that started it:
+ * waiting_tv (the TV asks; `deadline`), waiting_code (enter `code` in a Jellyfin app until `deadline`),
+ * authorizing (approved; fetching the session), linked (done; `status`), failed (`code` + `error`).
+ */
+export interface AccountProgressMessage {
+  type: 'account.progress';
+  flow: LinkMethod;
+  guest: boolean;
+  state: 'waiting_tv' | 'waiting_code' | 'authorizing' | 'linked' | 'failed';
+  /** ISO time. */
+  deadline?: string;
+  /** Quick Connect code (waiting_code only). */
+  quickConnectCode?: string;
+  status?: AccountStatus;
+  code?: AccountErrorCode;
+  error?: string;
+}

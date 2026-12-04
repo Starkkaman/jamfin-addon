@@ -7,6 +7,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { Accounts, type AccountTimings } from './accounts.js';
 import { Artwork, parseArtRequest, type ArtworkOptions } from './artwork.js';
 import { HaClient, type HaEvent, type HaState } from './ha.js';
 import { Hub } from './hub.js';
@@ -37,6 +38,10 @@ export interface AppOptions {
   artwork?: Partial<Omit<ArtworkOptions, 'fetchImage'>>;
   /** Registry reload debounce (default 1000 ms). */
   registryDebounceMs?: number;
+  /** Add-on option guest_user: the Jellyfin user unlinked HA users browse as (empty = no guest view). */
+  guestUser?: string;
+  /** Link flow timings (tests shorten them). */
+  accountTimings?: Partial<AccountTimings>;
 }
 
 export interface App {
@@ -47,15 +52,15 @@ export interface App {
   users: HaUsers;
   jellyfin: Jellyfin;
   artwork: Artwork;
+  accounts: Accounts;
   /** `jamfin_event` events (and link_account results) from HA, for the account and TV modules. */
   jamfinEvents: EventEmitter;
   tvs(): JamfinTv[];
   close(): Promise<void>;
 }
 
-/** HA events the add-on listens to: Jamfin's moments (incl. link_account results in protocol 1.4). */
+/** HA event the add-on listens to: Jamfin's moments (incl. link_account results in protocol 1.4). */
 export const JAMFIN_EVENT = 'jamfin_event';
-export const LINK_ACCOUNT_EVENT = 'jamfin_link_account';
 const REGISTRY_EVENTS = ['device_registry_updated', 'entity_registry_updated'];
 
 const MIME: Record<string, string> = {
@@ -142,13 +147,29 @@ export async function startApp(opts: AppOptions): Promise<App> {
     },
   });
 
-  const hub = new Hub({
+  const accounts: Accounts = new Accounts({
+    store,
+    jellyfin,
+    users,
+    listUsers: () => ha.listUsers(),
+    tvFor: (userId: string): JamfinTv | undefined => hub.tvFor(userId),
+    states: () => states,
+    callServiceWithResponse: async (d, s, data) => (await ha.callService(d, s, data, undefined, true)).response,
+    events: jamfinEvents,
+    guestUser: opts.guestUser,
+    ...(opts.accountTimings ? { timings: opts.accountTimings } : {}),
+  });
+  await accounts.init();
+
+  const hub: Hub = new Hub({
     tvs: () => tvs,
     states: () => states,
     store,
     users,
     callService: (d, s, data, target) => ha.callService(d, s, data, target),
+    accounts,
   });
+  accounts.onChange = (userId: string) => void hub.refreshUser(userId).catch(() => undefined);
 
   let registryTimer: NodeJS.Timeout | null = null;
   const loadRegistry = async () => {
@@ -181,16 +202,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
   });
   for (const ev of REGISTRY_EVENTS) await ha.subscribeEvents(ev, reloadRegistrySoon);
   const onJamfin = (e: HaEvent) => {
-    const name = e.event_type === LINK_ACCOUNT_EVENT ? 'link_account' : String(e.data.event ?? '');
+    const name = String(e.data.event ?? '');
     log.debug(`jamfin event ${name}`);
     jamfinEvents.emit('event', e);
-    if (name === 'link_account') {
-      const data = e.event_type === LINK_ACCOUNT_EVENT ? e.data : ((e.data.data ?? {}) as Record<string, unknown>);
-      jamfinEvents.emit('link_account', { ...data, device_id: e.data.device_id ?? null });
-    }
+    // v1.4: the link result is a jamfin_event with flat data {event: link_account, result, profile, requester}.
+    if (name === 'link_account') jamfinEvents.emit('link_account', { ...e.data, device_id: e.data.device_id ?? null });
   };
   await ha.subscribeEvents(JAMFIN_EVENT, onJamfin);
-  await ha.subscribeEvents(LINK_ACCOUNT_EVENT, onJamfin);
 
   /** Identity + display name of a request (null = refuse). */
   const who = async (req: http.IncomingMessage): Promise<{ user: HaUser; displayName: string } | null> => {
@@ -211,6 +229,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
         return json(res, 200, { user: { id: me.user.id, name: me.displayName, isAdmin }, account: store.publicAccount(me.user.id) });
       }
       if (route.startsWith('/api/library/')) return json(res, 501, { error: 'not_implemented' }); // task 2
+      if (route === '/api/accounts' || route.startsWith('/api/accounts/')) {
+        const r = await accounts.http(route, req.method ?? 'GET', me.user);
+        return json(res, r.status, r.body);
+      }
       if (route.startsWith('/art/')) {
         const r = parseArtRequest(route, new URL(req.url ?? '/', 'http://localhost').searchParams);
         if (!r) return json(res, 404, { error: 'not_found' });
@@ -275,10 +297,12 @@ export async function startApp(opts: AppOptions): Promise<App> {
     users,
     jellyfin,
     artwork,
+    accounts,
     jamfinEvents,
     tvs: () => tvs,
     close: async () => {
       if (registryTimer) clearTimeout(registryTimer);
+      accounts.close();
       hub.close();
       ha.close();
       wss.close();

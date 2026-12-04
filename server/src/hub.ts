@@ -1,12 +1,13 @@
 // Browser websocket hub (/api/ws). One connection per browser, each tied to the HA user of its upgrade request.
 // On connect: hello (version, user, TVs, features) and the chosen TV's state; afterwards TV state is pushed when
 // its HA entities change (deduplicated per browser). Commands: tv.select, tv.command (play/pause/seek passthrough),
-// movienight.joinUrl (only to the asking browser); everything else is a stub until tasks 3/4.
+// movienight.joinUrl (only to the asking browser), account.* (accounts.ts); everything else is a stub until task 3.
 import type { WebSocket } from 'ws';
 import { HaError, type HaState } from './ha.js';
 import { featuresOf, joinUrlOf, tvState, tvSummary, type JamfinTv } from './jamfin.js';
 import { log } from './log.js';
 import type { HelloUser, ServerMessage, TvCommand } from './protocol.js';
+import type { AccountContext, AccountReply } from './accounts.js';
 import type { Store } from './store.js';
 import { displayNameOf, type HaUser, type HaUsers } from './user.js';
 import { VERSION } from './version.js';
@@ -17,6 +18,8 @@ export interface HubDeps {
   store: Store;
   users: HaUsers;
   callService(domain: string, service: string, data?: Record<string, unknown>, target?: Record<string, unknown>): Promise<unknown>;
+  /** account.* commands (accounts.ts). */
+  accounts?: { command(ctx: AccountContext, msg: Record<string, unknown>): Promise<AccountReply> };
 }
 
 interface Browser {
@@ -159,6 +162,11 @@ export class Hub {
   private async handle(b: Browser, msg: unknown) {
     if (!isObj(msg) || typeof msg.type !== 'string') return;
     const id = typeof msg.id === 'number' || typeof msg.id === 'string' ? msg.id : undefined;
+    // account.*: the accounts module replies itself (never throws, never a token or password in a reply or log).
+    if (msg.type.startsWith('account.') && this.deps.accounts) {
+      const reply = await this.deps.accounts.command({ user: b.user, push: (m) => this.send(b, m) }, msg);
+      return this.reply(b, id, reply);
+    }
     try {
       switch (msg.type) {
         case 'tv.select':
@@ -174,7 +182,7 @@ export class Hub {
           return;
         }
         default:
-          // tv.play, movienight.*, account.*, bias.*: tasks 3 and 4.
+          // tv.play, movienight.*, bias.*: task 3.
           throw new BadRequest('not_implemented', `${msg.type} is not available yet`);
       }
     } catch (err) {

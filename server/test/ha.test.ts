@@ -41,9 +41,10 @@ describe('HA client vs the fake HA', () => {
   it('link_account fires its result as a jamfin_event', async () => {
     const events: Record<string, unknown>[] = [];
     await client.subscribeEvents('jamfin_event', (e) => events.push(e.data));
-    await client.callService('jamfin', 'link_account', { config_entry_id: entry(), code: '123456', profile: DEMO_PROFILES[0]!.id, requester: 'Cleo' });
+    const r = await client.callService('jamfin', 'link_account', { config_entry_id: entry(), code: '123456', profile: DEMO_PROFILES[0]!.id, requester: 'Cleo' }, undefined, true);
+    expect(r.response).toEqual({ status: 'prompted', timeout_s: 60 });
     await until(() => events.length > 0);
-    expect(events[0]).toMatchObject({ event: 'link_account', data: { result: 'approved', profile: DEMO_PROFILES[0]!.id, requester: 'Cleo' } });
+    expect(events[0]).toMatchObject({ event: 'link_account', result: 'approved', profile: DEMO_PROFILES[0]!.id, requester: 'Cleo' });
   });
 
   it('config/auth/list', async () => {

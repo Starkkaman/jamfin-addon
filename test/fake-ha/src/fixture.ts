@@ -216,7 +216,8 @@ export function buildDemoHome(opts: DemoHomeOptions = {}): DemoHome {
     );
     const s = (key: string, state: string, attrs: Record<string, unknown> = {}) => states.push(makeState(`${key.split('.')[0]}.${slug}_${key.split('.')[1]}`, state, attrs));
     s('sensor.playback', on ? 'playing' : 'idle', { app_state: on ? 'foreground' : null, title: on ? 'The Lantern Keeper' : null, kind: on ? 'film' : null, private: false });
-    s('sensor.profile', on ? 'Ada' : 'unknown');
+    // v1.4: profiles / active_profile are also on the profile sensor (fallback for the media player's attributes).
+    s('sensor.profile', on ? 'Ada' : 'unknown', 'profiles' in v14Attrs ? { profiles: v14Attrs.profiles, active_profile: v14Attrs.active_profile } : {});
     s('sensor.media_kind', on ? 'film' : 'none');
     s('sensor.chapter', on ? 'The harbour' : 'unknown', { index: on ? 1 : null, start: on ? 600 : null, count: on ? CHAPTERS.length : 0 });
     s('sensor.segment', 'none', { start: null, end: null, action: null });
