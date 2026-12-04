@@ -207,3 +207,5 @@ export interface AccountProgressMessage {
   code?: AccountErrorCode;
   error?: string;
 }
+// Library REST shapes (/api/library/*), kept in their own file.
+export type * from './library-types.js';

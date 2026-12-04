@@ -149,10 +149,25 @@ export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise
     return base;
   };
 
-  const dto = (it: DemoItem, userId: string | null) => {
-    const { localTrailerIds, childIds: _c, ...rest } = it;
+  /** Like Jellyfin: detail-only fields come with a single item (`full`) or when named in `fields`. */
+  type DetailField = 'People' | 'Studios' | 'Chapters' | 'MediaStreams' | 'MediaSources';
+  const dto = (it: DemoItem, userId: string | null, opts: { full?: boolean; fields?: string[] } = {}) => {
+    const { localTrailerIds, childIds: _c, People, Studios, Chapters, MediaStreams, VideoRangeType: _v, Container, ...rest } = it;
+    const want = (f: DetailField) => opts.full || (opts.fields ?? []).includes(f);
+    const video = it.Type === 'Movie' || it.Type === 'Episode' || it.Type === 'Trailer';
+    const detail = {
+      ...(want('People') && People ? { People } : {}),
+      ...(want('Studios') && Studios ? { Studios } : {}),
+      ...(want('Chapters') && Chapters ? { Chapters } : {}),
+      ...(want('MediaStreams') && MediaStreams ? { MediaStreams } : {}),
+      ...(want('MediaSources') && video
+        ? { MediaSources: [{ Id: it.Id, Protocol: 'File', Container: Container ?? 'mp4', RunTimeTicks: it.RunTimeTicks, MediaStreams: MediaStreams ?? [] }] }
+        : {}),
+    };
     return {
       ...rest,
+      ...(video ? { Container: Container ?? 'mp4' } : {}),
+      ...detail,
       ServerId: SERVER_ID,
       LocalTrailerCount: localTrailerIds.length,
       ...(it.Type === 'BoxSet' || it.Type === 'Series' || it.Type === 'Season' || it.Type === 'CollectionFolder' ? { ChildCount: children(it).length, IsFolder: true } : { IsFolder: false }),
@@ -165,7 +180,8 @@ export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise
     const start = Math.max(0, Number(q.get('startIndex') ?? q.get('StartIndex') ?? 0) || 0);
     const limitRaw = q.get('limit') ?? q.get('Limit');
     const limit = limitRaw === null ? list.length : Math.max(0, Number(limitRaw) || 0);
-    return { Items: list.slice(start, start + limit).map((i) => dto(i, userId)), TotalRecordCount: list.length, StartIndex: start };
+    const fields = (q.get('fields') ?? q.get('Fields') ?? '').split(',').filter(Boolean);
+    return { Items: list.slice(start, start + limit).map((i) => dto(i, userId, { fields })), TotalRecordCount: list.length, StartIndex: start };
   };
 
   const get = (q: URLSearchParams, name: string) => q.get(name) ?? q.get(name[0]!.toUpperCase() + name.slice(1));
@@ -194,10 +210,12 @@ export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise
     if (tags?.length) list = list.filter((i) => i.Tags.some((g) => tags.includes(g)));
     const years = get(q, 'years')?.split(',').map(Number).filter(Number.isFinite);
     if (years?.length) list = list.filter((i) => i.ProductionYear !== undefined && years.includes(i.ProductionYear));
+    const personIds = get(q, 'personIds')?.split(',').filter(Boolean);
+    if (personIds?.length) list = list.filter((i) => (i.People ?? []).some((p) => personIds.includes(p.Id)));
     const ratings = get(q, 'officialRatings')?.split('|').filter(Boolean);
     if (ratings?.length) list = list.filter((i) => i.OfficialRating !== undefined && ratings.includes(i.OfficialRating));
     if (get(q, 'is4K') === 'true') list = list.filter((i) => (i.Width ?? 0) >= 3800);
-    if (get(q, 'hasHdr') === 'true') list = list.filter((i) => i.VideoRangeType !== undefined && i.VideoRangeType !== 'SDR');
+    // Like Jellyfin's /Items there is no HDR filter here: clients filter on the video stream's VideoRange.
     const filters = get(q, 'filters')?.split(',').filter(Boolean) ?? [];
     const ud = (i: DemoItem) => userDataOf(userId, i);
     for (const f of filters) {
@@ -242,7 +260,7 @@ export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise
     return list;
   };
 
-  const trailerBytes = (id: string, container: 'mp4' | 'webm') => {
+  const trailerBytes = (id: string, container: 'mp4' | 'webm' | 'mkv') => {
     const key = `${id}.${container}`;
     let b = trailers.get(key);
     if (!b) trailers.set(key, (b = makeTrailer(id, container)));
@@ -355,7 +373,7 @@ export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise
     }
     if ((m = /^\/Items\/([0-9a-f]{32})\/Images\/(\w+)(?:\/\d+)?$/.exec(p))) {
       // Like Jellyfin, images don't need a token.
-      const it = lib.items.get(m[1]!);
+      const it = lib.items.get(m[1]!) ?? lib.people.find((x) => x.Id === m![1]);
       if (!it) return sendJson(res, 404, undefined);
       imageRequests.push(`${m[1]}/${m[2]}`);
       const w = Math.min(400, Math.max(8, Number(q.get('fillWidth') ?? q.get('maxWidth') ?? 200) || 200));
@@ -364,13 +382,14 @@ export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise
       res.writeHead(200, { 'content-type': 'image/png', 'content-length': png.length }).end(png);
       return;
     }
-    if ((m = /^\/Videos\/([0-9a-f]{32})\/stream(?:\.(mp4|webm))?$/.exec(p))) {
+    if ((m = /^\/Videos\/([0-9a-f]{32})\/stream(?:\.(mp4|webm|mkv))?$/.exec(p))) {
       const it = lib.items.get(m[1]!);
       if (!it || it.Type !== 'Trailer') return sendJson(res, 404, undefined);
       if (!user && !q.get('api_key')) return sendJson(res, 401, undefined);
-      const container = m[2] === 'webm' ? 'webm' : 'mp4';
+      // /stream (static) serves the file as it is; /stream.<ext> is a progressive transcode into that container.
+      const container = m[2] === 'webm' ? 'webm' : m[2] === 'mp4' ? 'mp4' : it.Container === 'mkv' ? 'mkv' : 'mp4';
       const body = trailerBytes(it.Id, container);
-      const type = container === 'webm' ? 'video/webm' : 'video/mp4';
+      const type = container === 'webm' ? 'video/webm' : container === 'mkv' ? 'video/x-matroska' : 'video/mp4';
       const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
       if (range && (range[1] || range[2])) {
         let start = range[1] ? Number(range[1]) : body.length - Number(range[2]);
@@ -394,6 +413,36 @@ export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise
     if (!u) return;
     if (p === '/UserViews' || /^\/Users\/[0-9a-f]{32}\/Views$/.test(p)) return sendJson(res, 200, { Items: lib.views.map((v) => dto(v, u.Id)), TotalRecordCount: lib.views.length });
     if (p === '/Items') return sendJson(res, 200, page(queryItems(q, u.Id), q, u.Id));
+    if (p === '/Items/Latest' || /^\/Users\/[0-9a-f]{32}\/Items\/Latest$/.test(p)) {
+      // Newest films and series under a library (episodes are grouped into their series, as Jellyfin does).
+      const parentId = get(q, 'parentId');
+      const pool = parentId ? descendants(parentId) : [...lib.items.values()];
+      const list = pool.filter((i) => i.Type === 'Movie' || i.Type === 'Series').sort((a, b) => b.DateCreated.localeCompare(a.DateCreated));
+      const limit = Number(get(q, 'limit') ?? 20) || 20;
+      return sendJson(res, 200, list.slice(0, limit).map((i) => dto(i, u.Id)));
+    }
+    if (p === '/Persons') {
+      const term = (get(q, 'searchTerm') ?? '').toLowerCase();
+      const list = lib.people.filter((x) => !term || x.Name.toLowerCase().includes(term));
+      const limit = Number(get(q, 'limit') ?? list.length) || list.length;
+      return sendJson(res, 200, {
+        Items: list.slice(0, limit).map((x) => ({ Id: x.Id, Name: x.Name, Type: 'Person', ServerId: SERVER_ID, ImageTags: { Primary: x.PrimaryImageTag } })),
+        TotalRecordCount: list.length,
+        StartIndex: 0,
+      });
+    }
+    if ((m = /^(?:\/UserPlayedItems|\/Users\/[0-9a-f]{32}\/PlayedItems)\/([0-9a-f]{32})$/.exec(p)) && (method === 'POST' || method === 'DELETE')) {
+      const it = lib.items.get(m[1]!);
+      if (!it) return sendJson(res, 404, undefined);
+      const played = method === 'POST';
+      const mine = lib.userData.get(u.Id)!;
+      const leaves = it.Type === 'BoxSet' ? children(it) : it.Type === 'Series' || it.Type === 'Season' ? descendants(it.Id).filter((x) => x.Type === 'Episode') : [it];
+      for (const leaf of leaves) {
+        const d = mine.get(leaf.Id) ?? { positionTicks: 0, played: false, favorite: false };
+        mine.set(leaf.Id, { ...d, played, positionTicks: 0, ...(played ? { lastPlayed: new Date().toISOString() } : {}) });
+      }
+      return sendJson(res, 200, userDataOf(u.Id, it));
+    }
     if (p === '/UserItems/Resume' || /^\/Users\/[0-9a-f]{32}\/Items\/Resume$/.test(p)) {
       const list = [...lib.items.values()]
         .filter((i) => (lib.userData.get(u.Id)?.get(i.Id)?.positionTicks ?? 0) > 0)
@@ -425,7 +474,7 @@ export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise
     }
     if ((m = /^(?:\/Users\/[0-9a-f]{32})?\/Items\/([0-9a-f]{32})$/.exec(p))) {
       const it = lib.items.get(m[1]!);
-      return it ? sendJson(res, 200, dto(it, u.Id)) : sendJson(res, 404, undefined);
+      return it ? sendJson(res, 200, dto(it, u.Id, { full: true })) : sendJson(res, 404, undefined);
     }
     if ((m = /^\/Items\/([0-9a-f]{32})\/Similar$/.exec(p))) {
       const it = lib.items.get(m[1]!);
@@ -436,7 +485,7 @@ export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise
     if ((m = /^(?:\/Users\/[0-9a-f]{32})?\/Items\/([0-9a-f]{32})\/LocalTrailers$/.exec(p))) {
       const it = lib.items.get(m[1]!);
       if (!it) return sendJson(res, 404, undefined);
-      return sendJson(res, 200, it.localTrailerIds.map((id) => dto(lib.items.get(id)!, u.Id)));
+      return sendJson(res, 200, it.localTrailerIds.map((id) => dto(lib.items.get(id)!, u.Id, { full: true })));
     }
     if ((m = /^\/Items\/([0-9a-f]{32})\/PlaybackInfo$/.exec(p))) {
       const it = lib.items.get(m[1]!);
@@ -446,8 +495,8 @@ export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise
           {
             Id: it.Id,
             Protocol: 'File',
-            Container: 'mp4',
-            Size: it.Type === 'Trailer' ? trailerBytes(it.Id, 'mp4').length : 0,
+            Container: it.Container ?? 'mp4',
+            Size: it.Type === 'Trailer' ? trailerBytes(it.Id, it.Container === 'mkv' ? 'mkv' : 'mp4').length : 0,
             RunTimeTicks: it.RunTimeTicks ?? ticks(3),
             SupportsDirectPlay: true,
             SupportsDirectStream: true,

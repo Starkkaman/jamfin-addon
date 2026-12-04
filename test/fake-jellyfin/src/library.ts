@@ -1,5 +1,6 @@
 // The invented "Demo Library": about 40 films, 2 shows with seasons and episodes, 3 collections, 2 users + 1 guest,
-// resume points per user. Every title and name here is made up. Ids are stable (hash of a seed string).
+// resume points per user, invented people and studios, chapters, media streams (video range, audio, subtitles) and
+// local trailers (mp4, some mkv). Every title and name here is made up. Ids are stable (hash of a seed string).
 import { createHash } from 'node:crypto';
 
 export const SERVER_ID = hexId('server:demo-library');
@@ -15,6 +16,31 @@ export interface DemoUser {
   Name: string;
   password: string;
   isAdmin: boolean;
+}
+
+export interface DemoPerson {
+  Id: string;
+  Name: string;
+  PrimaryImageTag: string;
+}
+
+export interface DemoMediaStream {
+  Type: 'Video' | 'Audio' | 'Subtitle';
+  Index: number;
+  Codec: string;
+  Language?: string;
+  Title?: string;
+  Profile?: string;
+  Channels?: number;
+  ChannelLayout?: string;
+  Width?: number;
+  Height?: number;
+  VideoRange?: string;
+  VideoRangeType?: string;
+  IsDefault?: boolean;
+  IsForced?: boolean;
+  IsExternal?: boolean;
+  IsHearingImpaired?: boolean;
 }
 
 export interface DemoItem {
@@ -49,6 +75,13 @@ export interface DemoItem {
   localTrailerIds: string[];
   /** Child ids for BoxSets. */
   childIds: string[];
+  /** Detail-only fields (Jellyfin sends them for a single item or when asked for in `fields`). */
+  People?: { Id: string; Name: string; Role?: string; Type: string; PrimaryImageTag?: string }[];
+  Studios?: { Name: string; Id: string }[];
+  Chapters?: { Name: string; StartPositionTicks: number; ImageTag?: string }[];
+  MediaStreams?: DemoMediaStream[];
+  /** Container of the media file (videos), e.g. mp4, mkv. */
+  Container?: string;
 }
 
 const FILMS: [string, number, string, number, string[], number][] = [
@@ -95,7 +128,14 @@ const FILMS: [string, number, string, number, string[], number][] = [
   ['Echoes of Wrenfield', 1982, 'PG-13', 118, ['Mystery', 'Drama'], 7.4],
   ['The Marble Staircase', 2015, 'PG-13', 114, ['Drama'], 6.9],
   ['Juniper Junction', 2026, 'PG', 94, ['Western', 'Comedy'], 6.3],
+  ['1001 Teaspoons of Thunder', 2005, 'PG', 90, ['Comedy', 'Family'], 6.6],
 ];
+
+const STUDIOS = ['Pellbrook Pictures', 'Harbourlight Films', 'Tin Crown Studios', 'Quillford Features'];
+const FIRST = ['Ines', 'Tobias', 'Marguerite', 'Osric', 'Lotte', 'Benedek', 'Wren', 'Casimir', 'Philippa', 'Anselm', 'Romilly', 'Evander'];
+const LAST = ['Quarrington', 'Vell', 'Ashdown', 'Mirabeau', 'Fennick', 'Holloway', 'Treadgold', 'Ollerby'];
+
+const CHAPTER_NAMES = ['Opening', 'The Arrival', 'A Quiet Evening', 'The Letter', 'Crossing Over', 'The Storm', 'Morning After', 'Finale', 'End Credits'];
 
 const SHOWS: { name: string; year: number; rating: string; genres: string[]; seasons: number; episodes: number; minutes: number }[] = [
   { name: 'Neighbours of Fennick Lane', year: 2018, rating: 'TV-PG', genres: ['Comedy'], seasons: 2, episodes: 4, minutes: 24 },
@@ -116,6 +156,8 @@ export interface DemoLibrary {
   items: Map<string, DemoItem>;
   users: DemoUser[];
   guest: DemoUser;
+  /** Invented cast and crew (search via /Persons, images by id). */
+  people: DemoPerson[];
   /** userId → itemId → user data. */
   userData: Map<string, Map<string, { positionTicks: number; played: boolean; favorite: boolean; lastPlayed?: string }>>;
 }
@@ -147,15 +189,72 @@ export function buildDemoLibrary(): DemoLibrary {
   const shows = add(base(hexId('view:shows'), 'Shows', 'CollectionFolder', { CollectionType: 'tvshows' }));
   const boxsets = add(base(hexId('view:collections'), 'Collections', 'CollectionFolder', { CollectionType: 'boxsets' }));
 
+  const people: DemoPerson[] = [];
+  for (const [fi, f] of FIRST.entries()) {
+    for (const [li, l] of LAST.entries()) {
+      if ((fi + li) % 3 !== 0) continue;
+      const name = `${f} ${l}`;
+      const pid = hexId(`person:${name}`);
+      people.push({ Id: pid, Name: name, PrimaryImageTag: hexId(`tag:${pid}:primary`).slice(0, 16) });
+    }
+  }
+  const castOf = (i: number) => {
+    const n = 4 + (i % 10); // 4..13 people (more than 10 for some films)
+    return Array.from({ length: n }, (_, k) => {
+      const p = people[(i * 7 + k * 5) % people.length]!;
+      return k === 0
+        ? { Id: p.Id, Name: p.Name, Type: 'Director', PrimaryImageTag: p.PrimaryImageTag }
+        : { Id: p.Id, Name: p.Name, Role: `Character ${k}`, Type: 'Actor', ...(k % 3 ? { PrimaryImageTag: p.PrimaryImageTag } : {}) };
+    }).filter((p, k, all) => all.findIndex((x) => x.Id === p.Id) === k);
+  };
+  const chaptersOf = (seconds: number, n: number) =>
+    Array.from({ length: n }, (_, k) => ({ Name: CHAPTER_NAMES[k % CHAPTER_NAMES.length]!, StartPositionTicks: Math.round((seconds * k) / n) * TICKS_PER_SECOND }));
+  const filmStreams = (i: number, uhd: boolean, hdr: boolean): DemoMediaStream[] => {
+    const streams: DemoMediaStream[] = [
+      {
+        Type: 'Video',
+        Index: 0,
+        Codec: uhd ? 'hevc' : 'h264',
+        Width: uhd ? 3840 : 1920,
+        Height: uhd ? 2160 : 1080,
+        VideoRange: hdr ? 'HDR' : 'SDR',
+        VideoRangeType: hdr ? (i % 4 === 0 ? 'DOVIWithHDR10' : 'HDR10') : 'SDR',
+        IsDefault: true,
+      },
+    ];
+    if (i % 3 === 0) streams.push({ Type: 'Audio', Index: 1, Codec: 'dts', Profile: 'DTS-HD MA', Language: 'eng', Channels: 6, ChannelLayout: '5.1', IsDefault: true });
+    else if (i % 3 === 1) streams.push({ Type: 'Audio', Index: 1, Codec: 'truehd', Profile: 'Dolby TrueHD + Dolby Atmos', Language: 'eng', Channels: 8, ChannelLayout: '7.1', IsDefault: true });
+    else streams.push({ Type: 'Audio', Index: 1, Codec: 'aac', Language: 'eng', Channels: 2, ChannelLayout: 'stereo', IsDefault: true });
+    streams.push({ Type: 'Audio', Index: 2, Codec: 'ac3', Language: 'fre', Channels: 6, ChannelLayout: '5.1' });
+    streams.push({ Type: 'Subtitle', Index: 3, Codec: 'subrip', Language: 'eng', IsDefault: false });
+    streams.push({ Type: 'Subtitle', Index: 4, Codec: 'pgssub', Language: 'eng', IsHearingImpaired: true });
+    if (i % 2 === 0) streams.push({ Type: 'Subtitle', Index: 5, Codec: 'subrip', Language: 'fre', IsForced: true, IsExternal: true });
+    return streams;
+  };
+
   FILMS.forEach(([title, year, rating, minutes, genres, community], i) => {
     const id = hexId(`film:${title}`);
     const trailers: string[] = [];
     if (i % 3 === 0) {
       const tid = hexId(`trailer:${title}`);
       trailers.push(tid);
-      add(base(tid, `${title} (trailer)`, 'Trailer', { ParentId: id, RunTimeTicks: 3 * TICKS_PER_SECOND, ImageTags: {} }));
+      // Every other trailer is an mkv file (not browser-playable: the add-on asks for an mp4 transcode).
+      const container = i % 6 === 3 ? 'mkv' : 'mp4';
+      add(
+        base(tid, `${title} (trailer)`, 'Trailer', {
+          ParentId: id,
+          RunTimeTicks: 3 * TICKS_PER_SECOND,
+          ImageTags: {},
+          Container: container,
+          MediaStreams: [
+            { Type: 'Video', Index: 0, Codec: container === 'mkv' ? 'hevc' : 'h264', Width: 1920, Height: 1080, VideoRange: 'SDR', VideoRangeType: 'SDR' },
+            { Type: 'Audio', Index: 1, Codec: 'aac', Language: 'eng', Channels: 2 },
+          ],
+        }),
+      );
     }
     const uhd = i % 5 === 0;
+    const hdr = uhd && i % 2 === 0;
     add(
       base(id, title, 'Movie', {
         ParentId: movies.Id,
@@ -171,7 +270,12 @@ export function buildDemoLibrary(): DemoLibrary {
         Overview: `An invented film from the Demo Library (${year}).`,
         Width: uhd ? 3840 : 1920,
         Height: uhd ? 2160 : 1080,
-        VideoRangeType: uhd && i % 2 === 0 ? 'HDR10' : 'SDR',
+        VideoRangeType: hdr ? 'HDR10' : 'SDR',
+        People: castOf(i),
+        Studios: [{ Name: STUDIOS[i % STUDIOS.length]!, Id: hexId(`studio:${STUDIOS[i % STUDIOS.length]}`) }],
+        Chapters: chaptersOf(minutes * 60, 4 + (i % 5)),
+        MediaStreams: filmStreams(i, uhd, hdr),
+        Container: i % 2 ? 'mkv' : 'mp4',
         BackdropImageTags: [hexId(`tag:${id}:backdrop`).slice(0, 16)],
         RemoteTrailers: i % 2 === 1 ? [{ Url: `https://www.youtube.com/watch?v=demo${String(i).padStart(7, '0')}`, Name: 'Trailer' }] : [],
         localTrailerIds: trailers,
@@ -210,6 +314,13 @@ export function buildDemoLibrary(): DemoLibrary {
             RunTimeTicks: show.minutes * 60 * TICKS_PER_SECOND,
             Genres: show.genres,
             Overview: 'An invented episode.',
+            Chapters: chaptersOf(show.minutes * 60, 3),
+            Container: 'mkv',
+            MediaStreams: [
+              { Type: 'Video', Index: 0, Codec: 'h264', Width: 1920, Height: 1080, VideoRange: 'SDR', VideoRangeType: 'SDR', IsDefault: true },
+              { Type: 'Audio', Index: 1, Codec: 'eac3', Language: 'eng', Channels: 6, ChannelLayout: '5.1', IsDefault: true },
+              { Type: 'Subtitle', Index: 2, Codec: 'subrip', Language: 'eng' },
+            ],
           }),
         );
       }
@@ -249,5 +360,5 @@ export function buildDemoLibrary(): DemoLibrary {
   bram.set(film(13), { positionTicks: 18 * 60 * TICKS_PER_SECOND, played: false, favorite: false, lastPlayed: '2026-11-30T20:00:00.000Z' });
   bram.set(hexId('episode:The Quiet Observatory:1:1'), { positionTicks: 30 * 60 * TICKS_PER_SECOND, played: false, favorite: false, lastPlayed: '2026-12-01T20:00:00.000Z' });
 
-  return { views: [movies, shows, boxsets], items, users, guest, userData };
+  return { views: [movies, shows, boxsets], items, users, guest, people, userData };
 }

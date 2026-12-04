@@ -30,6 +30,9 @@ server/ — Node 22 + TS (ws)
   src/app.ts — HTTP: static web/dist, /api/ws (hub), /art (artwork), /api/me, /api/health, /api/library/* (501 stubs),
                /api/accounts (accounts.ts); wires HA registry → Jamfin TVs, states → hub, jamfin_event → jamfinEvents
                (+ 'link_account' for {event: link_account, result, profile, requester})
+  src/app.ts — HTTP: static web/dist, /api/ws (hub), /art (artwork), /api/me, /api/health, /api/library/* +
+               /api/trailer/* (library-http.ts);
+               wires HA registry → Jamfin TVs, states → hub, jamfin_event / link_account → jamfinEvents
   src/ingress.ts — proxy-only guard (172.30.32.2; loopback only for /api/health; dev = anyone), ingress path prefix
   src/user.ts — HA user from X-Remote-User-* (proxy only; dev: ?as= / default), HaUsers (config/auth/list, cached,
                 refresh on unknown ids), admin flag, display name
@@ -47,6 +50,17 @@ server/ — Node 22 + TS (ws)
                     jamfin.link_account → result event → poll → authenticate), with a code (5 min), with a password;
                     cancel, unlink / unlinkOther (revokes via Sessions/Logout), guest (guest_user option, admins);
                     account.progress pushes; never a token/password in replies or logs
+  src/library.ts — library API logic per HA user (own Jellyfin account, else the guest account, else 403 not_linked):
+                   views (kind + count), items (sort name/added/year/rating/runtime, filters unwatched/watched/
+                   favorite/inprogress/4k/hdr — HDR filtered on the video stream —, genre, decade, tag, letter, paging),
+                   letters (# + A–Z with items), search (films/shows/episodes/people), home (resume, next up, latest per
+                   library, collections), detail (people, streams, chapters, trailers, seasons/episodes/children,
+                   similar), played toggle; 30 s per-Jellyfin-user cache for home/views/letters, busted on played
+  src/library-http.ts — /api/library/* routes + error mapping; TrailerProxy: /api/trailer/<id> streams a local trailer
+                        (static file with Range passthrough, or a progressive mp4 transcode for mkv/HEVC etc.; token
+                        in the Authorization header only; whitelisted response headers)
+  src/library-media.ts — media stream labels (audio "English · DTS-HD MA 5.1", subtitles, video "4K · HDR10 · HEVC")
+  src/library-types.ts — library REST wire types (re-exported by protocol.ts); image URLs = relative art/... paths
   src/store.ts — /data/accounts.json (0600, {haUserId → account}, guest under "@guest") + /data/settings.json
                  (TV choice per user); atomic serialised writes; publicAccount() without token
   src/hub.ts — /api/ws per browser: hello, TV state push (deduped), tv.select (per user, broadcast before disk),
@@ -58,6 +72,9 @@ server/ — Node 22 + TS (ws)
           jellyfin (vs the fake), artwork (cache + proxy), jamfin (discovery + state), hub (hello, push, commands,
           join_url, no token leak, two TVs), ha (client vs the fake HA), accounts (every link flow + result, cancel,
           unlink revoking, admin gating, guest, /api/accounts, no secrets in replies/pushes/logs)
+          join_url, no token leak, two TVs), ha (client vs the fake HA), library (every endpoint vs the fake: guest vs
+          not_linked, filters/sort mapping, letters, played busting the cache, trailer Range/transcode, no token leak),
+          library-media (labels, browse query mapping, item mapping)
 
 web/ — Vite + TS, no framework (base './' for ingress)
   index.html, src/main.ts, src/app.css — shell page: connects to /api/ws and prints the hello (real UI: tasks 5/6)
@@ -65,14 +82,20 @@ web/ — Vite + TS, no framework (base './' for ingress)
   vite.config.ts — dev server on 127.0.0.1, proxy /api (+ws) and /art → server
 
 test/fake-jellyfin/ — fake Jellyfin for dev and tests
-  src/library.ts — invented "Demo Library": 42 films, 2 shows (seasons, episodes), 3 collections, users Ada + Bram +
-                   Guest, resume points, local trailers, remote trailer URLs
-  src/media.ts — generated PNGs (per-item colour) and trailer byte blobs (MP4/WebM headers)
+  src/library.ts — invented "Demo Library": 43 films (one starts with a digit), 2 shows (seasons, episodes), 3
+                   collections, users Ada + Bram + Guest, resume points, invented people + studios, chapters, media
+                   streams (4K/HDR10/Dolby Vision, DTS-HD MA/TrueHD Atmos/AAC, subtitles), local trailers (mp4 + mkv),
+                   remote trailer URLs
+  src/media.ts — generated PNGs (per-item colour) and trailer byte blobs (MP4/WebM/MKV headers)
   src/server.ts — HTTP API subset: auth (MediaBrowser header, recorded), System/Info/Public, AuthenticateByName,
                   Quick Connect, Users/Me, UserViews, Items (filters/sort/paging/search), Resume, NextUp, Seasons,
                   Episodes, item, Similar, LocalTrailers, PlaybackInfo, images, /Videos/<id>/stream with Range,
                   Sessions/Logout + DELETE /Devices (token revocation); hooks quickConnectEnabled, tokenValid,
                   issuedTokens, expireQuickConnect; test hook POST /__fake/quickconnect/authorize
+                  Episodes, item (detail fields: People/Studios/Chapters/MediaStreams/MediaSources),
+                  Similar, LocalTrailers, PlaybackInfo, Items/Latest, Persons, UserPlayedItems (POST/DELETE), images
+                  (items + people), /Videos/<id>/stream (static, Range) and stream.mp4 (transcode);
+                  test hook POST /__fake/quickconnect/authorize
   src/main.ts — standalone runner for npm run dev
 
 test/fake-ha/ — fake Home Assistant for dev and tests
