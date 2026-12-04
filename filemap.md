@@ -91,8 +91,27 @@ server/ — Node 22 + TS (ws)
           join URL only to the asker: not in broadcasts, logs or /data)
 
 web/ — Vite + TS, no framework (base './' for ingress)
-  index.html, src/main.ts, src/app.css — shell page: connects to /api/ws and prints the hello (real UI: tasks 5/6)
+  index.html — #app host; src/main.ts — entry: theme, routes (registerRoute), websocket, shell
+  src/app.css — night Hi-Fi / day tokens (data-mode), shell (top bar, TV strip, bottom nav; ≥ 1024 px: left rail +
+                content + right "On the TV" rail), cards, browser, detail, trailer
+  src/router.ts — hash router (#/<name>/<arg>?<query>), registerRoute, View (title/back/strip/nav, update in place)
+  src/shell.ts — app shell: user chip (linked / guest / link), TV strip (→ #/tv), busy alert slot, nav, desktop rails;
+                 setTvRail() for task B
+  src/ws.ts — /api/ws client: hello, account.status, TV pushes, reconnect, request() → result
+  src/api.ts — /api/library/* REST helper (relative URLs, dev ?as= passthrough), friendly error lines
+  src/play.ts — tv.play + the busy alert (Got it → next play sends force: true), quiet error lines
+  src/theme.ts — day / night: auto (prefers-color-scheme) + setting (localStorage), themeControl()
+  src/menu.ts — popover menu (sort, genre, decade); src/components.ts — cards, rows, sections, not-linked card
+  src/dom.ts, src/format.ts, src/icons.ts — helpers, clocks / runtimes / meta, inline icons
+  src/views/home.ts — #/ Continue watching, Next up, Recently added per library, Collections, libraries
+  src/views/browse.ts — #/browse/:viewId media browser (tabs, search, sort, filters, A–Z rail, infinite scroll; state
+                        in the URL)
+  src/views/item.ts — #/item/:id film / series (seasons → episodes) / season / episode / collection detail
+  src/views/trailer.ts — #/trailer/:itemId?t= trailer player (<video> → api/trailer/<id>), more trailers
+  src/views/search.ts — #/search?q= grouped results
+  src/views/placeholders.ts — #/tv, #/night, #/accounts placeholders (task 6 replaces them; theme setting for now)
   src/types.ts — wire types re-exported from server/src/protocol.ts
+  public/fonts/ — Jost + IBM Plex Mono woff2 with OFL licence files (bundled, no CDN)
   vite.config.ts — dev server on 127.0.0.1, proxy /api (+ws) and /art → server
 
 test/fake-jellyfin/ — fake Jellyfin for dev and tests
@@ -128,6 +147,11 @@ test/fake-ha/ — fake Home Assistant for dev and tests
                   (chapters, skip segment, go home); hooks failService, authListFails, dropClients, addEntity
   src/ingress.ts — ingress simulation: requests/websockets from the proxy address with X-Remote-User-* headers
   src/main.ts — standalone runner for npm run dev
+
+test/ui/ — Playwright UI tests (run: pw-node --test --test-concurrency=1 test/ui/*.test.mjs)
+  stack.mjs — fake Jellyfin + fake HA + server (dev) + Vite on JAMFIN_UI_PORT_BASE (19000); page(as), link(), command()
+  library.test.mjs — shell, home, browser (tabs/sort/filters/A–Z/paging/URL), detail, busy alert, trailer 206,
+                     overflow 360/390/411/1280, text ≥ 12 px / targets ≥ 44 px, day / night
 
 tools/dev.mjs — npm run dev: fake Jellyfin + fake HA + server (tsx watch) + Vite
 tools/smoke.mjs — dev stack smoke test (spare ports; health, Vite shell, hello through the Vite proxy)
