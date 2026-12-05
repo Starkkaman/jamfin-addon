@@ -39,6 +39,8 @@ export interface DemoHomeOptions {
   v14?: boolean;
   /** Protocol v1.5 bias block (default false). */
   bias?: boolean;
+  /** The integration reports a launch / power-on entity (`can_launch: true`; default false). */
+  launch?: boolean;
   /** The Jellyfin URL reported in `server` (v1.4). */
   jellyfinUrl?: string;
 }
@@ -197,7 +199,10 @@ export function buildDemoHome(opts: DemoHomeOptions = {}): DemoHome {
           server: { id: SERVER_ID, name: SERVER_NAME, url: opts.jellyfinUrl ?? null, addresses: opts.jellyfinUrl ? [opts.jellyfinUrl] : [] },
         }
       : {};
-    const bias = opts.bias ? { bias: { available: true, on: false, mode: 'picture', modes: ['picture', 'film', 'warm'], brightness: 60 } } : {};
+    const extra = {
+      ...(opts.bias ? { bias: { available: true, on: false, mode: 'picture', modes: ['picture', 'film', 'warm'], brightness: 60 } } : {}),
+      ...(opts.launch ? { can_launch: true } : {}),
+    };
     states.push(
       makeState(
         tv.mediaPlayer,
@@ -216,9 +221,9 @@ export function buildDemoHome(opts: DemoHomeOptions = {}): DemoHome {
               kind: 'film',
               source: 'jellyfin',
               ...v14Attrs,
-              ...bias,
+              ...extra,
             }
-          : { friendly_name: name, private: false, kind: null, source: null, ...v14Attrs, ...bias },
+          : { friendly_name: name, private: false, kind: null, source: null, ...v14Attrs, ...extra },
       ),
     );
     const s = (key: string, state: string, attrs: Record<string, unknown> = {}) => states.push(makeState(`${key.split('.')[0]}.${slug}_${key.split('.')[1]}`, state, attrs));

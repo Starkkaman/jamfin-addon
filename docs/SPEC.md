@@ -79,6 +79,9 @@ v1.4 (final names, Jamfin TV 0.9.3 + jamfin-ha 0.5.0, pending release):
 - State `server: {id, name, url, addresses[]}`.
 v1.5 (next): `bias: {available, on, mode, modes[], brightness}` (modes picture | film | warm) + `jamfin.set_bias {on?,
 mode?, brightness?}`; Jamfin drives the strip, the add-on only mirrors; hide the block when `available` is false.
+Proposed (not in jamfin-ha yet): `can_launch: true` on the media player (or profile sensor) when a launch or power-on
+entity is configured; only then does the panel say "Jamfin opens when you play", else "Open Jamfin on the TV to play".
+The add-on gives play_item / start_movie_night 60 s (power-on + launch wait + retry), other calls 15 s.
 Everything v1.4 is feature-detected: missing → the related UI hides or falls back (e.g. manual server URL, no
 "confirm on the TV" linking, play without profile).
 

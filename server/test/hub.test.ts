@@ -34,7 +34,7 @@ describe('hub', () => {
       user: { id: ADA.id, name: 'Ada', isAdmin: true, linked: false, jellyfinName: null },
       tvs: [{ id: s.ha.home.tvs[0]!.deviceId, name: 'Demo TV', available: true }],
       tvId: s.ha.home.tvs[0]!.deviceId,
-      features: { v14: true, bias: false },
+      features: { v14: true, bias: false, launch: false },
     });
     const tv = c.messages.find((m) => m.type === 'tv') as { state: { item: { title: string } } };
     expect(tv.state.item.title).toBe('The Lantern Keeper');

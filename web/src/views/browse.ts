@@ -8,6 +8,7 @@ import { debounce, el, esc, frag } from '../dom';
 import { icons } from '../icons';
 import { menu } from '../menu';
 import { go, href, type Route, type View } from '../router';
+import { setTitle } from '../shell';
 import type { LibraryItem, LibraryView } from '../types';
 
 /** Page size (the UI tests shrink it with `?pagesize=` in the page URL to exercise paging on the small Demo Library). */
@@ -308,11 +309,13 @@ export function browseView(r: Route): View {
       }
       viewId = first.id;
       lib = first;
+      if (root.isConnected) setTitle(first.name);
       renderTabs();
       go(href('browse', viewId, stateQuery(st)), true); // → update() → reload()
       return;
     }
     lib = views.find((v) => v.id === viewId);
+    if (lib && root.isConnected) setTitle(lib.name);
     renderTabs();
     reload();
   })();

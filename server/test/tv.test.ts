@@ -243,7 +243,7 @@ describe('protocol 1.3 fallback', () => {
   it('hello features: no v14; play without profile and say so; no trailers', async () => {
     await link(h.s, BRAM.id, 'Bram');
     const c = await h.connect(BRAM);
-    expect(c.messages[0]!.features).toEqual({ v14: false, bias: false });
+    expect(c.messages[0]!.features).toEqual({ v14: false, bias: false, launch: false });
     const r = await h.cmd(c, { type: 'tv.play', itemId: NO_TRAILER, fromStart: true, force: true });
     expect(r).toMatchObject({ ok: true, data: { profile: false, note: expect.stringContaining('no profile support') } });
     expect(h.last().service_data).toEqual({ config_entry_id: h.s.ha.home.tvs[0]!.configEntryId, jellyfin_item_id: NO_TRAILER, from_start: true });
@@ -256,6 +256,24 @@ describe('protocol 1.3 fallback', () => {
     expect(h.last()).toMatchObject({ service: 'start_movie_night', service_data: { config_entry_id: h.s.ha.home.tvs[0]!.configEntryId, picks_per_player: 2 } });
     expect(h.last().service_data).not.toHaveProperty('profile');
     await until(() => h.s.ha.getState('sensor.demo_tv_movie_night')!.state === 'lobby');
+  });
+});
+
+describe('slow plays (TV power-on + Jamfin launch)', () => {
+  // HA commands time out after 150 ms here; play / movie night starts get the long play timeout.
+  const h = harness({ app: { haCommandTimeoutMs: 150, playTimeoutMs: 3000 } });
+
+  it('play_item and start_movie_night wait past the ordinary command timeout; other commands do not', async () => {
+    await link(h.s, ADA.id, 'Ada');
+    const c = await h.connect(ADA);
+    h.s.ha.serviceDelay = (call) => (call.service === 'play_item' || call.service === 'start_movie_night' || call.service === 'seek' ? 400 : 0);
+    try {
+      expect(await h.cmd(c, { type: 'tv.play', itemId: NO_TRAILER })).toMatchObject({ ok: true });
+      expect(await h.cmd(c, { type: 'night.start', theme: null, picksPerPlayer: 2 })).toMatchObject({ ok: true });
+      expect(await h.cmd(c, { type: 'tv.seek', seconds: 60 })).toMatchObject({ ok: false });
+    } finally {
+      h.s.ha.serviceDelay = null;
+    }
   });
 });
 

@@ -7,9 +7,11 @@
 :root{--ui:Jost,system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,monospace;--top:56px;--bnav:64px;--safe-b:env(safe-area-inset-bottom,0px)}
 :root,[data-mode=night]{--ground:#10141d;--slab:#161c28;--slab2:#1d2433;--readout:#06080c;--deep:#0a0e15;--fg:#ece5d3;--dim:#a29d8f;
   --line:#2a3244;--line2:#5c6273;--accent:#f08a2c;--on-accent:#10141d;--gold:#e0b43a;--sel:#ece5d3;--on-sel:#10141d;--ok:#2f7d4f;
+  --warn:#f08a2c;--live:#7bd651;--gold-fill:#e0b43a;--err:#ff8f7f;--dis:#6a7080;
   --tick:#7bd651;--off:#5c6273;--scrim:rgb(16 20 29/1);--scrim0:rgb(16 20 29/0);--shadow:rgb(0 0 0/.45);color-scheme:dark}
 [data-mode=day]{--ground:#efebe2;--slab:#f9f7f2;--slab2:#f1ece2;--readout:#e3dbcb;--deep:#e3dbcb;--fg:#19202e;--dim:#5b606d;
   --line:#d6cfbf;--line2:#b3aa96;--accent:#ec7c22;--on-accent:#19202e;--gold:#9a7414;--sel:#19202e;--on-sel:#f9f7f2;--ok:#2f7d4f;
+  --warn:#a14d0b;--live:#26683f;--gold-fill:#c09a2a;--err:#b42318;--dis:#857c6a;
   --tick:#2f7d4f;--off:#b3aa96;--scrim:rgb(239 235 226/1);--scrim0:rgb(239 235 226/0);--shadow:rgb(25 32 46/.18);color-scheme:light}
 
 *{box-sizing:border-box}
@@ -40,7 +42,7 @@ h1,h2,h3,p{margin:0}
 .chip-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chip-tag{font:500 12px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
 .av{width:30px;height:30px;flex:none;color:#10141d;font:600 15px/30px var(--ui);font-style:normal;text-align:center}
-.conn{background:var(--gold);color:#10141d;padding:8px 14px;font-size:15px}
+.conn{background:var(--gold-fill);color:#10141d;padding:8px 14px;font-size:15px}
 .conn[hidden]{display:none}
 .strip{margin:12px 12px 0;min-height:56px;background:var(--slab);border:1px solid var(--line);padding:8px 12px;display:flex;align-items:center;gap:10px}
 .strip[hidden]{display:none}
@@ -69,7 +71,6 @@ h1,h2,h3,p{margin:0}
 .btn.accent{background:var(--accent);color:var(--on-accent);border-color:var(--accent);font-weight:500}
 .btn.big{min-height:56px;font-size:17px}
 .btn:disabled{opacity:.35}
-.btn.busy-wait{opacity:.7}
 .btn.toggle{align-self:flex-start}
 .btn.toggle[aria-pressed=true]{background:var(--sel);color:var(--on-sel);border-color:var(--sel)}
 .chipbtn{flex:none;min-height:44px;min-width:44px;justify-content:center;padding:0 12px;display:inline-flex;align-items:center;gap:6px;background:var(--slab);border:1px solid var(--line);color:var(--fg);font-size:15px;white-space:nowrap}
@@ -132,16 +133,19 @@ h1,h2,h3,p{margin:0}
 .browse .sbox{margin-top:10px;min-height:44px}
 .tools{display:flex;gap:6px;padding:10px 12px 0;overflow-x:auto;scrollbar-width:none}
 .tools::-webkit-scrollbar{display:none}
+/* Edge fade: more chips off to the right (sticks to the edge, sits in the end padding once scrolled through). */
+.tools::after{content:"";flex:none;position:sticky;right:-12px;width:32px;margin-left:-32px;background:linear-gradient(to right,var(--scrim0),var(--scrim));pointer-events:none}
 .tools.muted{opacity:.45}
 .count{padding:10px 12px 0}
 .gridwrap{display:flex;gap:4px;padding:8px 0 0 12px}
 .grid{flex:1;min-width:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 10px;align-content:start}
 .sec>.grid{padding:0 12px}
-.az{flex:none;width:28px;position:sticky;top:calc(var(--top) + 4px);align-self:flex-start;display:flex;flex-direction:column;touch-action:none}
+.az{flex:none;width:44px;position:sticky;top:calc(var(--top) + 4px);align-self:flex-start;display:flex;flex-direction:column;touch-action:none}
 .az[hidden]{display:none}
-.azl{height:min(22px,calc((100dvh - var(--top) - var(--bnav) - 24px) / 27));min-height:14px;width:28px;border:0;background:none;padding:0;font:500 12px/1 var(--mono);color:var(--fg)}
-.azl:disabled{color:var(--off);cursor:default}
-.azl[aria-pressed=true],.azl.scrub{background:var(--accent);color:#10141d}
+.azl{height:min(22px,calc((100dvh - var(--top) - var(--bnav) - 24px) / 27));min-height:14px;width:44px;border:0;background:none;padding:0;font:500 12px/1 var(--mono);color:var(--fg)}
+.azl:disabled{color:var(--dis);cursor:default}
+/* 44 px wide hit area; the highlight keeps the 28 px letter cell. */
+.azl[aria-pressed=true],.azl.scrub{background:linear-gradient(var(--accent),var(--accent)) center/28px 100% no-repeat;color:#10141d}
 .gstatus .state{padding-top:16px}
 .gstatus>.kick{padding:12px}
 .sentinel{height:1px}
@@ -161,11 +165,16 @@ h1,h2,h3,p{margin:0}
 .eptitle{font:500 20px/1.2 var(--ui)}
 .playrow{display:grid;grid-template-columns:2fr 1fr;gap:8px}
 .playrow.one{grid-template-columns:1fr}
+.playbox{display:contents}
+.nowtv{display:grid;gap:8px}
+.nowtv-t{font:500 15px/1.3 var(--mono);color:var(--live)}
 .hint{font-size:13px;color:var(--dim)}
-.hint.warn{color:var(--accent)}
+.hint.warn{color:var(--warn)}
 .hint[hidden]{display:none}
 .quiet{font-size:15px;color:var(--dim)}
 .quiet:empty{display:none}
+.err{font-size:15px;color:var(--err)}
+.err:empty{display:none}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .overview{font-size:15px;line-height:1.45}
 .infile{display:flex;flex-direction:column;gap:4px}
@@ -253,7 +262,7 @@ h1,h2,h3,p{margin:0}
 /* ---------- task B: On the TV, desktop rail, movie night, accounts ---------- */
 .mono{font-family:var(--mono)}
 .gold{color:var(--gold)}
-.btn.gold{background:var(--gold);color:#10141d;border-color:var(--gold);font-weight:500}
+.btn.gold{background:var(--gold-fill);color:#10141d;border-color:var(--gold-fill);font-weight:500}
 .btn.danger{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
 .kick.accent{color:var(--accent)}
 .tag{font:500 12px/1 var(--mono);letter-spacing:.1em;color:var(--gold);margin-left:4px}
@@ -307,9 +316,9 @@ h1,h2,h3,p{margin:0}
 .lrow[aria-pressed=true]{background:var(--slab2)}
 .lrow-time{font:400 13px/1 var(--mono);color:var(--dim);width:56px;flex:none}
 .lrow-name{flex:1;min-width:0;overflow-wrap:anywhere}
-.lrow-now{font:500 12px/1 var(--mono);letter-spacing:.1em;color:var(--ok)}
+.lrow-now{font:500 12px/1 var(--mono);letter-spacing:.1em;color:var(--live)}
 .lrow-empty{padding:14px 12px;color:var(--dim)}
-.tvv .quiet:empty{display:none}
+.tvv .quiet:empty,.tvv .err:empty{display:none}
 .btn.stop{width:100%}
 /* Too much for one screen (bias on, short phones): the page scrolls and the list keeps a fixed height. */
 @media (max-width:1023px){.tvv.tall{height:auto}.tvv.tall .tvlist{flex:none;height:192px}}
@@ -328,13 +337,14 @@ h1,h2,h3,p{margin:0}
 .tvr-row:last-child{border-bottom:0}
 .tvr-row:hover{background:var(--slab2)}
 .tvr-row:disabled{opacity:.5}
-.tvr-row .kick{width:76px;flex:none}
+.tvr-row .kick{width:88px;flex:none}
 .tvr-v{font-size:14px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tvr-bias{display:flex;align-items:center;gap:10px;border:1px solid var(--line);padding:6px 10px}
-.tvrail .quiet:empty{display:none}
+.tvrail .quiet:empty,.tvrail .err:empty{display:none}
 
 /* movie night (gold) */
 .nightv{--accent:var(--gold)}
+.nightv .btn.accent,.nightv .btn.danger{background:var(--gold-fill);border-color:var(--gold-fill)}
 .nset,.nlive{display:flex;flex-direction:column;gap:10px;padding:12px}
 .ncard{border-top:6px solid var(--gold);background:var(--slab);border-left:1px solid var(--line);border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:6px}
 .ncard p{font-size:15px;line-height:1.35}
@@ -403,7 +413,7 @@ div.nopt{padding-right:6px}
 .field{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--dim)}
 .field input{min-height:48px;padding:0 12px;background:var(--readout);border:1px solid var(--line2);color:var(--fg);font-size:16px;border-radius:0}
 .field input:focus{border-color:var(--accent);outline:none}
-.fail{color:var(--accent);font-size:15px;line-height:1.35}
+.fail{color:var(--err);font-size:15px;line-height:1.35}
 .fail[hidden]{display:none}
 .ok-line{color:var(--tick);font-size:15px}
 

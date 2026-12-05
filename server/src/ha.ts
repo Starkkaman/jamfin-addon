@@ -181,8 +181,8 @@ export class HaClient extends EventEmitter {
     }
   }
 
-  /** Send a raw command and await its result. */
-  send<T = unknown>(type: string, payload: Record<string, unknown> = {}): Promise<T> {
+  /** Send a raw command and await its result (`timeoutMs` overrides the per-command timeout for this one). */
+  send<T = unknown>(type: string, payload: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
     const ws = this.ws;
     if (!ws || !this.connected) return Promise.reject(new HaError('not_connected', 'not connected to HA'));
     const id = this.nextId++;
@@ -190,7 +190,7 @@ export class HaClient extends EventEmitter {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new HaError('timeout', `${type} timed out`));
-      }, this.opts.commandTimeoutMs ?? 15000);
+      }, timeoutMs ?? this.opts.commandTimeoutMs ?? 15000);
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
       ws.send(JSON.stringify({ id, type, ...payload }));
     });
@@ -253,21 +253,27 @@ export class HaClient extends EventEmitter {
     return this.send<HaState[]>('get_states');
   }
 
-  /** Call a service; with `returnResponse` HA answers with the service's response data. */
+  /** Call a service; with `returnResponse` HA answers with the service's response data. `timeoutMs` overrides the
+   *  per-command timeout (slow services such as a play that powers the TV on first). */
   async callService(
     domain: string,
     service: string,
     data: Record<string, unknown> = {},
     target?: Record<string, unknown>,
     returnResponse = false,
+    timeoutMs?: number,
   ): Promise<{ context: { id: string }; response?: unknown }> {
-    return this.send<{ context: { id: string }; response?: unknown }>('call_service', {
-      domain,
-      service,
-      service_data: data,
-      ...(target ? { target } : {}),
-      ...(returnResponse ? { return_response: true } : {}),
-    });
+    return this.send<{ context: { id: string }; response?: unknown }>(
+      'call_service',
+      {
+        domain,
+        service,
+        service_data: data,
+        ...(target ? { target } : {}),
+        ...(returnResponse ? { return_response: true } : {}),
+      },
+      timeoutMs,
+    );
   }
 
   listDevices() {

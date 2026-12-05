@@ -44,6 +44,20 @@ export interface AppOptions {
   guestUser?: string;
   /** Link flow timings (tests shorten them). */
   accountTimings?: Partial<AccountTimings>;
+  /** HA command timeout (default 15 s; tests shorten it). */
+  haCommandTimeoutMs?: number;
+  /** Timeout for play / movie night starts (default PLAY_TIMEOUT_MS). */
+  playTimeoutMs?: number;
+}
+
+/** jamfin-ha may power the TV on (≤ ~20 s), launch Jamfin and wait ≤ 15 s for it, then retry once: a play or a
+ *  movie night start can take far longer than an ordinary command. */
+export const PLAY_TIMEOUT_MS = 60_000;
+const SLOW_SERVICES = new Set(['jamfin.play_item', 'jamfin.start_movie_night']);
+
+/** The command timeout for a service call: long for play / movie night starts, else the HA client's default. */
+export function serviceTimeoutMs(domain: string, service: string, playTimeoutMs = PLAY_TIMEOUT_MS): number | undefined {
+  return SLOW_SERVICES.has(`${domain}.${service}`) ? playTimeoutMs : undefined;
 }
 
 export interface App {
@@ -123,7 +137,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const store = new Store(dataDir);
   await store.load();
 
-  const ha = new HaClient({ url: opts.haUrl, token: opts.haToken });
+  const ha = new HaClient({ url: opts.haUrl, token: opts.haToken, ...(opts.haCommandTimeoutMs ? { commandTimeoutMs: opts.haCommandTimeoutMs } : {}) });
   const users = new HaUsers({ list: () => ha.listUsers() });
   const jamfinEvents = new EventEmitter();
   let states = new Map<string, HaState>();
@@ -177,7 +191,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     states: () => states,
     store,
     users,
-    callService: (d, s, data, target) => ha.callService(d, s, data, target),
+    callService: (d, s, data, target) => ha.callService(d, s, data, target, false, serviceTimeoutMs(d, s, opts.playTimeoutMs)),
     accounts,
   });
   accounts.onChange = (userId: string) => void hub.refreshUser(userId).catch(() => undefined);

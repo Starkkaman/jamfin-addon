@@ -24,6 +24,9 @@ export interface Features {
   v14: boolean;
   /** Bias light block (protocol 1.5, `bias.available`). */
   bias: boolean;
+  /** The integration can power the TV on / start Jamfin itself (`can_launch: true`: a launch or power-on entity is
+   *  configured). Without it the panel asks people to open Jamfin on the TV. */
+  launch: boolean;
 }
 
 // TV remote + movie night (task 3): the `tv` message's state, command messages and results.

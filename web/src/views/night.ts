@@ -217,6 +217,7 @@ function setupPage(tv: TvState | null, people: { name: string; note: string; id:
     if (!tvNow) return;
     const free = setup.free.trim();
     b.disabled = true;
+    // Starting a night may power the TV on and open Jamfin first: wait as long as for a play.
     const r = await request({
       type: 'night.start',
       theme: free || setup.theme,
@@ -224,7 +225,7 @@ function setupPage(tv: TvState | null, people: { name: string; note: string; id:
       maxRating: setup.rating === 'any' ? null : setup.rating,
       maxMinutes: setup.minutes || null,
       unwatchedOnly: setup.unwatched,
-    });
+    }, 70_000);
     b.disabled = false;
     if (r.ok) hostedHere = tvNow.id;
     else quiet($('msg'), nightError(r.code, r.error));
@@ -329,7 +330,7 @@ function livePage(tv: TvState): HTMLElement {
     switch (b.dataset.act) {
       case 'trailer': {
         const r = await request({ type: 'night.trailer', side: b.dataset.side as 'a' | 'b' });
-        quiet(msg, r.ok ? 'The trailer plays on the TV.' : nightError(r.code, r.error));
+        quiet(msg, r.ok ? 'The trailer plays on the TV.' : nightError(r.code, r.error), r.ok ? 'ok' : 'err');
         return;
       }
       case 'join':
@@ -337,8 +338,8 @@ function livePage(tv: TvState): HTMLElement {
       case 'play': {
         const id = tv.night.champion?.id;
         if (!id) return;
-        const o = await playOnTv(id);
-        quiet(msg, o.ok ? 'Playing on the TV.' : o.busy ? null : o.message);
+        const o = await playOnTv(id, { button: b });
+        quiet(msg, o.ok ? (o.note ? `Playing on the TV. ${o.note}` : 'Playing on the TV.') : o.busy ? null : o.message, o.ok ? 'ok' : 'err');
         return;
       }
     }
@@ -364,5 +365,5 @@ async function join(msg: HTMLElement) {
   }
   w.opener = null;
   w.location.href = (r.data as NightJoin).joinUrl;
-  quiet(msg, 'The join page opened in a new tab.');
+  quiet(msg, 'The join page opened in a new tab.', 'ok');
 }

@@ -58,6 +58,8 @@ export interface FakeHa {
   commands: string[];
   /** Test hook: return an error to make a service call fail (the call is still recorded). */
   failService: ((call: ServiceCall) => ServiceError | string | null) | null;
+  /** Test hook: answer a service call only after this many ms (a slow TV power-on / Jamfin launch). */
+  serviceDelay: ((call: ServiceCall) => number) | null;
   /** Test hook: make config/auth/list fail (non-admin token). */
   authListFails: boolean;
   /** Test hook: the TV's answer to the next link_account calls (default 'approved'). */
@@ -103,7 +105,7 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
   const calls: ServiceCall[] = [];
   const commands: string[] = [];
   let ctxCounter = 0;
-  const fake = { failService: null, authListFails: false, linkResult: 'approved', linkRequests: [] } as unknown as FakeHa;
+  const fake = { failService: null, serviceDelay: null, authListFails: false, linkResult: 'approved', linkRequests: [] } as unknown as FakeHa;
 
   const broadcast = (eventType: string, data: Record<string, unknown>) => {
     const event = { event_type: eventType, data, origin: 'LOCAL', time_fired: new Date().toISOString(), context: { id: `ctx_ev_${++ctxCounter}`, parent_id: null, user_id: null } };
@@ -449,6 +451,8 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
           return_response: msg.return_response === true,
         };
         calls.push(call);
+        const delay = fake.serviceDelay?.(call) ?? 0;
+        if (delay > 0) await new Promise((r) => setTimeout(r, delay));
         const hooked = fake.failService?.(call);
         if (hooked) return fail(typeof hooked === 'string' ? { code: 'home_assistant_error', message: hooked } : hooked);
         try {
@@ -468,6 +472,19 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
     if (body.op === 'patch' && typeof body.entity_id === 'string' && states.has(body.entity_id)) {
       const attrs = typeof body.attributes === 'object' && body.attributes !== null ? (body.attributes as Record<string, unknown>) : {};
       patch(body.entity_id, attrs, typeof body.state === 'string' ? body.state : undefined);
+      return true;
+    }
+    if (body.op === 'delay' && typeof body.service === 'string' && typeof body.ms === 'number') {
+      const { service, ms } = body;
+      fake.serviceDelay = ms > 0 ? (call) => (call.service === service ? ms : 0) : null;
+      return true;
+    }
+    if (body.op === 'fail') {
+      const { service, translation_key: key } = body;
+      fake.failService =
+        typeof service === 'string' && typeof key === 'string'
+          ? (call) => (call.service === service ? { code: 'home_assistant_error', message: key, translation_key: key, translation_placeholders: { name: 'Demo TV' } } : null)
+          : null;
       return true;
     }
     if (body.op === 'linkResult' && typeof body.result === 'string') {

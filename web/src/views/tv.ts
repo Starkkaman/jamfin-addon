@@ -5,8 +5,9 @@
 // The page is built once per mode (idle / playing) and updated in place, so a drag or a list scroll survives pushes.
 import { el, esc, frag, sized } from '../dom';
 import { icons } from '../icons';
-import { biasLabel, biasLine, chapterLine, clock, hasMedia, hms, kicker, positionNow, quiet, segmentLabel, send, switchHtml, titleOf } from '../remote';
+import { biasLabel, biasLine, chapterLine, clock, hasMedia, kicker, positionNow, quiet, segmentLabel, send, switchHtml, titleOf } from '../remote';
 import type { View } from '../router';
+import { canLaunch } from '../shell';
 import type { TvState } from '../types';
 import { onMessage, session } from '../ws';
 
@@ -30,7 +31,7 @@ export function idleCard(tv: TvState | null): HTMLElement {
   let jamfin = '';
   if (tv || session.tvs.length) {
     power = !tv || !tv.available ? 'The TV isn’t available right now.' : tv.power === 'on' ? 'The TV is on.' : 'The TV is off.';
-    jamfin = tv?.jamfinOpen ? 'Jamfin is open and ready.' : 'Jamfin isn’t open: it opens when you play something.';
+    jamfin = tv?.jamfinOpen ? 'Jamfin is open and ready.' : canLaunch() ? 'Jamfin isn’t open: it opens when you play something.' : 'Jamfin isn’t open: open it on the TV to play.';
   }
   return frag(`<div class="card-note idle" data-testid="tv-idle">
     <span class="kick">${esc(name.toUpperCase() || 'THE TV')}</span>
@@ -58,7 +59,7 @@ export function tvView(): View {
     root.replaceChildren(
       frag(`<div class="tvh" data-p="head"></div>`),
       frag(`<div class="tvread">
-        <span class="readout" data-p="time" aria-label="Position">00:00:00</span>
+        <span class="readout" data-p="time" aria-label="Position">0:00</span>
         <span class="tvleft"><span class="kick">LEFT</span><span data-p="left"></span></span>
       </div>`),
       frag(`<div class="scrub" data-p="scrub" role="slider" tabindex="0" aria-label="Position in the film" aria-valuemin="0">
@@ -92,9 +93,10 @@ export function tvView(): View {
 
   const wireRoot = () => {
     root.addEventListener('click', (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-tab],[data-pick],[data-mode]');
+      // Only this view's controls (the theme's data-mode on <html> is not a bias mode).
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-tab],[data-pick],[data-bias-mode]');
       const t = tv();
-      if (!b || !t) return;
+      if (!b || !t || !root.contains(b)) return;
       if (b.dataset.tab) {
         tab = b.dataset.tab as Tab;
         update();
@@ -106,8 +108,8 @@ export function tvView(): View {
         else void run({ type: tab === 'audio' ? 'tv.audio' : 'tv.subtitles', option: v });
         return;
       }
-      if (b.dataset.mode) {
-        void run({ type: 'tv.bias', mode: b.dataset.mode });
+      if (b.dataset.biasMode) {
+        void run({ type: 'tv.bias', mode: b.dataset.biasMode });
         return;
       }
       const pos = positionNow(t);
@@ -192,7 +194,7 @@ export function tvView(): View {
     if (hold && Date.now() > hold.until) hold = null;
     const pos = drag ?? hold?.t ?? positionNow(t);
     const dur = t.duration ?? 0;
-    parts.time!.textContent = hms(pos);
+    parts.time!.textContent = clock(pos);
     parts.left!.textContent = dur ? clock(dur - pos) : '–';
     const f = dur ? Math.min(1, pos / dur) : 0;
     const sc = parts.scrub!;
@@ -237,7 +239,9 @@ export function tvView(): View {
       pp.innerHTML = t.playing ? icons.pause : icons.bigPlay;
       pp.setAttribute('aria-label', t.playing ? 'Pause' : 'Play');
     });
-    for (const b of root.querySelectorAll<HTMLButtonElement>('[data-act=prev],[data-act=next]')) b.disabled = !t.chapters.length;
+    root.querySelector<HTMLButtonElement>('[data-act=prev]')!.disabled = !t.chapters.length;
+    // No next chapter after the last one.
+    root.querySelector<HTMLButtonElement>('[data-act=next]')!.disabled = !t.chapters.length || (t.chapter !== null && t.chapter >= t.chapters.length - 1);
     const skip = parts.skip!;
     skip.hidden = !t.segment;
     if (t.segment) {
@@ -273,7 +277,7 @@ export function tvView(): View {
         </div>
         ${
           b.on
-            ? `<div class="modes">${b.modes.map((m) => `<button type="button" class="mode" data-mode="${esc(m)}" aria-pressed="${m === b.mode}">${esc(biasLabel(m))}</button>`).join('')}</div>
+            ? `<div class="modes">${b.modes.map((m) => `<button type="button" class="mode" data-bias-mode="${esc(m)}" aria-pressed="${m === b.mode}">${esc(biasLabel(m))}</button>`).join('')}</div>
         <label class="bright"><span class="kick">BRIGHTNESS</span><input type="range" min="0" max="100" step="5" data-act="bright" aria-label="Bias light brightness"><span class="mono" data-p="bright"></span></label>`
             : ''
         }`;

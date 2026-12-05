@@ -33,7 +33,7 @@ describe('TV state normaliser', () => {
       filmColour: '#7a5c3e',
       activeProfile: { name: 'Ada' },
       server: { id: expect.any(String), name: 'Demo Library' },
-      features: { v14: true, bias: false },
+      features: { v14: true, bias: false, launch: false },
       bias: null,
     });
     expect(typeof s.updatedAt).toBe('string');

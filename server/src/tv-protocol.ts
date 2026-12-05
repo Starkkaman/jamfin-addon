@@ -131,7 +131,7 @@ export interface TvState {
   /** The Jellyfin server the TV uses (protocol 1.4; never its URL or addresses). */
   server: { id: string; name: string } | null;
   night: NightState;
-  features: { v14: boolean; bias: boolean };
+  features: { v14: boolean; bias: boolean; launch: boolean };
 }
 
 /** `tv.play` result data. */

@@ -102,7 +102,8 @@ web/ — Vite + TS, no framework (base './' for ingress)
                  setTvRail() for task B
   src/ws.ts — /api/ws client: hello, account.status, TV pushes, reconnect, request() → result, refreshAccount()
   src/api.ts — /api/library/* REST helper (relative URLs, dev ?as= passthrough), friendly error lines
-  src/play.ts — tv.play + the busy alert (Got it → next play sends force: true), quiet error lines
+  src/play.ts — tv.play + the busy alert (follows session.tv; Got it → only the next play sends force: true),
+                "Starting on <TV>…" button state, showLine() (error lines role=alert / quiet lines)
   src/theme.ts — day / night: auto (prefers-color-scheme) + setting (localStorage), themeControl()
   src/menu.ts — popover menu (sort, genre, decade); src/components.ts — cards, rows, sections, not-linked card
   src/dom.ts, src/format.ts, src/icons.ts — helpers, clocks / runtimes / meta, inline icons
@@ -159,8 +160,9 @@ test/fake-ha/ — fake Home Assistant for dev and tests
                   simulated OK), set_bias; media_player transport (position moves), select (chapter seeks), buttons
                   (chapters, skip segment, go home); hooks failService, authListFails, dropClients, addEntity
   src/ingress.ts — ingress simulation: requests/websockets from the proxy address with X-Remote-User-* headers
-  src/main.ts — standalone runner for npm run dev (FAKE_HA_CONTROL=1: POST /__fake/control patches entities and
-                sets the TV's link answer, for UI tests)
+  src/main.ts — standalone runner for npm run dev (Demo Library titles/trailers; FAKE_HA_LAUNCH=1 → can_launch;
+                FAKE_HA_CONTROL=1: POST /__fake/control patches entities, sets the TV's link answer, delays or fails a
+                service, for UI tests); hook serviceDelay (slow plays)
 
 test/ui/ — Playwright UI tests (run: pw-node --test --test-concurrency=1 test/ui/*.test.mjs)
   stack.mjs — fake Jellyfin + fake HA + server (dev) + Vite on JAMFIN_UI_PORT_BASE (19000); page(as), link(), command(),
@@ -171,6 +173,9 @@ test/ui/ — Playwright UI tests (run: pw-node --test --test-concurrency=1 test/
   remote.test.mjs — On the TV (transport, scrubber seek, chapters/audio/subs, skip, bias, stop/idle), desktop rail,
                     movie night (setup fields, join tab without the URL in the page, phases, host keys, champion
                     play), layout rules for the B screens, 360×720 fit
+  fixes.test.mjs — 0.1.4 fixes: remote taps, readout / chapter keys, slow play "Starting on", busy alert lifetime +
+                   single force, film page while the TV plays it, notes vs error lines (1.3 + guest stack), strip copy
+                   (can_launch), titles, contrast, rail column, A–Z width, chip fade
   accounts.test.mjs — link via the TV (declined / timeout / waiting + cancel / approved), code, password (cleared),
                       unlink, admin list + guest section
 

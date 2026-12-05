@@ -1,5 +1,5 @@
 name: Jamfin
-version: "0.1.3"
+version: "0.1.4"
 slug: jamfin
 description: Browse your Jellyfin library, play on the TV, remote and movie night, for the Jamfin app.
 url: https://github.com/Starkkaman/jamfin-addon

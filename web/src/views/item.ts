@@ -7,9 +7,12 @@ import { errorState, loading, posterCard, row, section } from '../components';
 import { el, esc, frag, sized } from '../dom';
 import { clock, episodeCode, runtime } from '../format';
 import { icons } from '../icons';
-import { onPlayState, playOnTv, playState, syncButtons } from '../play';
+import { onPlayState, playOnTv, playState, showLine, syncButtons } from '../play';
+import { hasMedia, positionNow } from '../remote';
 import { href, type Route, type View } from '../router';
-import type { LibraryDetail, LibraryItem } from '../types';
+import { setTitle } from '../shell';
+import type { LibraryDetail, LibraryItem, TvItem, TvState } from '../types';
+import { onMessage, session } from '../ws';
 
 function metaLine(d: LibraryDetail): string {
   const parts: string[] = [];
@@ -61,6 +64,7 @@ export function itemView(r: Route): View {
     const backdrop = sized(d.images.backdrop ?? d.images.thumb ?? d.images.primary, 1280);
     const logo = sized(d.images.logo, 600);
     const titleText = d.type === 'episode' && d.seriesName ? d.seriesName : d.name;
+    if (root.isConnected) setTitle(titleText);
     const hero = frag(`<div class="hero">${backdrop ? `<img class="bd" src="${esc(backdrop)}" alt="">` : ''}<span class="fade"></span>
       ${logo ? `<img class="logo" src="${esc(logo)}" alt="${esc(titleText)}">` : `<h2 class="htitle">${esc(titleText)}</h2>`}</div>`);
     const band = el('div', 'band');
@@ -70,30 +74,64 @@ export function itemView(r: Route): View {
     if (d.type === 'episode') main.append(frag(`<h2 class="eptitle">${esc(d.name)}</h2>`));
     main.append(frag(`<p class="kick meta" data-testid="meta">${esc(metaLine(d))}</p>`));
 
-    // --- play on the TV
+    // --- play on the TV; while the TV plays this, its live position and the remote instead
     const playTarget: LibraryItem | null = d.type === 'series' ? (d.nextUp ?? null) : ['movie', 'episode', 'video'].includes(d.type) ? d : null;
     const msg = el('p', 'quiet');
     msg.setAttribute('role', 'status');
     const hint = el('p', 'hint');
-    const showMsg = (t: string) => (msg.textContent = t);
+    const showMsg = (t: string, tone: 'ok' | 'err' = 'ok') => showLine(msg, t, tone);
     const play = async (target: LibraryItem, fromStart: boolean, btn?: HTMLButtonElement) => {
       showMsg('');
-      if (btn) btn.classList.add('busy-wait');
-      const res = await playOnTv(target.id, { fromStart });
-      btn?.classList.remove('busy-wait');
-      if (res.ok) showMsg(`Playing on the TV.`);
-      else if (!res.busy) showMsg(res.message);
+      const res = await playOnTv(target.id, { fromStart, ...(btn ? { button: btn } : {}) });
+      if (res.ok) showMsg(res.note ? `Playing on the TV. ${res.note}` : 'Playing on the TV.');
+      else if (!res.busy) showMsg(res.message, 'err');
+    };
+    const playBox = el('div', 'playbox');
+    /** The TV state when it plays (or pauses on) this item, else null. */
+    const onTv = (): (TvState & { item: TvItem }) | null => {
+      const t = session.tv;
+      if (!playTarget || !hasMedia(t) || !(t.playing || t.paused) || t.kind === 'trailer' || t.kind === 'preview') return null;
+      return t.item.id === playTarget.id ? t : null;
+    };
+    /** Where the TV was in this item (the Resume label after it stops). */
+    let lastPos: number | null = null;
+    const renderPlay = () => {
+      if (!playTarget) return;
+      const t = onTv();
+      if (t) lastPos = positionNow(t);
+      else if (lastPos !== null) {
+        if (lastPos > 0) playTarget.positionS = Math.floor(lastPos);
+        lastPos = null;
+      }
+      const sig = t ? 'tv' : `play|${playTarget.positionS}`;
+      if (playBox.dataset.sig !== sig) {
+        playBox.dataset.sig = sig;
+        if (t) {
+          playBox.replaceChildren(
+            frag(`<div class="nowtv"><p class="nowtv-t" data-testid="now-on-tv"></p><a class="btn accent big" href="#/tv">${icons.tv}<span>Open the remote</span></a></div>`),
+          );
+        } else {
+          const resume = playTarget.positionS > 0 && !playTarget.watched;
+          const label = d.type === 'series' ? `${resume ? 'Resume' : 'Play'} ${episodeCode(playTarget)}` : resume ? `Resume at ${clock(playTarget.positionS)}` : 'Play on the TV';
+          const btns = frag(`<div class="playrow${resume ? '' : ' one'}">
+            <button type="button" class="btn accent big" data-play data-testid="play">${icons.play}<span>${esc(label)}</span></button>
+            ${resume ? `<button type="button" class="btn big" data-play data-testid="from-start">From start</button>` : ''}</div>`);
+          const [b1, b2] = btns.querySelectorAll<HTMLButtonElement>('button');
+          b1!.onclick = () => void play(playTarget, false, b1);
+          if (b2) b2.onclick = () => void play(playTarget, true, b2);
+          playBox.replaceChildren(btns);
+          syncButtons(playBox);
+        }
+      }
+      const line = playBox.querySelector('[data-testid=now-on-tv]');
+      if (t && line) line.textContent = `${t.paused ? 'Paused' : 'Playing'} on ${t.name} · ${clock(positionNow(t))}`;
     };
     if (playTarget) {
-      const resume = playTarget.positionS > 0 && !playTarget.watched;
-      const label = d.type === 'series' ? `${resume ? 'Resume' : 'Play'} ${episodeCode(playTarget)}` : resume ? `Resume at ${clock(playTarget.positionS)}` : 'Play on the TV';
-      const btns = frag(`<div class="playrow${resume ? '' : ' one'}">
-        <button type="button" class="btn accent big" data-play data-testid="play">${icons.play}<span>${esc(label)}</span></button>
-        ${resume ? `<button type="button" class="btn big" data-play data-testid="from-start">From start</button>` : ''}</div>`);
-      const [b1, b2] = btns.querySelectorAll<HTMLButtonElement>('button');
-      b1!.onclick = () => void play(playTarget, false, b1);
-      if (b2) b2.onclick = () => void play(playTarget, true, b2);
-      main.append(btns, hint, msg);
+      renderPlay();
+      main.append(playBox, hint, msg);
+      subs.push(onMessage((m) => (m.type === 'tv' || m.type === 'hello') && renderPlay()));
+      const tick = window.setInterval(renderPlay, 1000);
+      subs.push(() => clearInterval(tick));
     } else main.append(msg);
     const syncHint = () => {
       const s = playState();
@@ -117,9 +155,9 @@ export function itemView(r: Route): View {
         const tv = frag(`<button type="button" class="btn" data-play data-testid="trailer-tv">${icons.tv}<span>On the TV</span></button>`) as HTMLButtonElement;
         tv.onclick = async () => {
           showMsg('');
-          const res = await playOnTv(d.id, { trailer: true });
+          const res = await playOnTv(d.id, { trailer: true, button: tv });
           if (res.ok) showMsg('The trailer is playing on the TV.');
-          else if (!res.busy) showMsg(res.message);
+          else if (!res.busy) showMsg(res.message, 'err');
         };
         tb.append(tv);
       }
@@ -137,7 +175,7 @@ export function itemView(r: Route): View {
           w.setAttribute('aria-pressed', String(res.watched));
           w.querySelector('span')!.textContent = res.watched ? 'Watched' : 'Mark watched';
         } catch (err) {
-          showMsg(apiMessage(err));
+          showMsg(apiMessage(err), 'err');
         } finally {
           w.disabled = false;
         }

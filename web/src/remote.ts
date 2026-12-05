@@ -1,9 +1,9 @@
 // Shared pieces of the TV remote (the On the TV page and the desktop rail): the position now (extrapolated from
-// position + updatedAt while playing), labels, the bias light words, and sending a tv.* command with a quiet
-// error line.
+// position + updatedAt while playing), labels, the bias light words, and sending a tv.* command with an error
+// line. Times use one format everywhere: m:ss, h:mm:ss from an hour (format.ts clock).
 import { esc } from './dom';
 import { clock } from './format';
-import { tvMessage } from './play';
+import { showLine, tvMessage } from './play';
 import type { ClientMessage, TvItem, TvState } from './types';
 import { request } from './ws';
 
@@ -18,12 +18,6 @@ export function positionNow(tv: TvState | null): number {
   return tv.duration ? Math.min(p, tv.duration) : p;
 }
 
-/** 00:31:12 */
-export function hms(s: number): string {
-  const t = Math.max(0, Math.floor(s));
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(Math.floor(t / 3600))}:${p(Math.floor((t % 3600) / 60))}:${p(t % 60)}`;
-}
 export { clock };
 
 /** Something is on the TV (a film, an episode, a trailer). */
@@ -43,9 +37,10 @@ export function chapterLine(tv: TvState): string {
   return tv.item?.year ? String(tv.item.year) : '';
 }
 
-/** Kicker: PLAYING · AS ADA / PAUSED. */
+/** Kicker: PLAYING · AS ADA / PAUSED / TV OFF / STOPPED (never PLAYING when nothing plays). */
 export function kicker(tv: TvState): string {
   if (tv.paused) return 'PAUSED';
+  if (!tv.playing) return tv.power === 'on' ? 'STOPPED' : 'TV OFF';
   return tv.activeProfile?.name ? `PLAYING · AS ${tv.activeProfile.name.toUpperCase()}` : 'PLAYING';
 }
 
@@ -72,9 +67,9 @@ export async function send(msg: ClientMessage): Promise<string | null> {
   return r.ok ? null : tvMessage(r.code, r.error);
 }
 
-/** Show a quiet line for a few seconds (empty = hidden). */
-export function quiet(line: HTMLElement, text: string | null) {
-  line.textContent = text ?? '';
+/** Show a line for a few seconds (empty = hidden): an error (default; role=alert) or a quiet success line. */
+export function quiet(line: HTMLElement, text: string | null, tone: 'ok' | 'err' = 'err') {
+  showLine(line, text, tone);
   clearTimeout(Number(line.dataset.t ?? 0));
   if (text) line.dataset.t = String(window.setTimeout(() => (line.textContent = ''), 8000));
 }

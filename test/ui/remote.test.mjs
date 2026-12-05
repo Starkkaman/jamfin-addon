@@ -66,7 +66,7 @@ describe('On the TV', () => {
     const t1 = await text(page, '[data-p=time]');
     await page.waitForTimeout(1300);
     assert.notEqual(await text(page, '[data-p=time]'), t1, 'the readout moves while playing');
-    assert.match(t1, /^00:4\d:\d\d$/);
+    assert.match(t1, /^4\d:\d\d$/);
     await page.locator('#view [data-act=toggle][aria-label=Pause]').click();
     await sentOf(page, sent, 'tv.toggle');
     await page.locator('#view [data-act=toggle][aria-label=Play]').waitFor();
@@ -88,11 +88,11 @@ describe('On the TV', () => {
     await page.mouse.move(box.x + box.width * 0.35, y, { steps: 4 });
     await page.mouse.move(box.x + box.width * 0.5, y, { steps: 4 });
     assert.equal(sent.filter((m) => m.type === 'tv.seek').length, 0, 'no seek while dragging');
-    assert.match(await text(page, '[data-p=time]'), /^00:5[12]:\d\d$/, 'the readout previews the drag');
+    assert.match(await text(page, '[data-p=time]'), /^5[12]:\d\d$/, 'the readout previews the drag');
     await page.mouse.up();
     const seek = await sentOf(page, sent, 'tv.seek');
     assert.ok(Math.abs(seek.seconds - 3120) < 80, `seek to ${seek.seconds}`);
-    await page.waitForFunction(() => /^00:5[12]:/.test(document.querySelector('[data-p=time]')?.textContent ?? ''));
+    await page.waitForFunction(() => /^5[12]:/.test(document.querySelector('[data-p=time]')?.textContent ?? ''));
     await page.locator('#view [data-act=back]').click();
     await sentOf(page, sent, 'tv.seek', (m) => m !== seek && m.seconds < seek.seconds);
     await page.locator('#view [data-act=next]').click();

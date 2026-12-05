@@ -7,7 +7,7 @@ import { errorState, loading } from '../components';
 import { el, esc, frag, sized } from '../dom';
 import { clock } from '../format';
 import { icons } from '../icons';
-import { onPlayState, playOnTv, syncButtons } from '../play';
+import { onPlayState, playOnTv, showLine, syncButtons } from '../play';
 import { href, type Route, type View } from '../router';
 import type { LibraryDetail } from '../types';
 
@@ -58,24 +58,24 @@ export function trailerView(r: Route): View {
     if (tr) {
       const onTv = frag(`<button type="button" class="btn big" data-play data-testid="continue-tv">Continue on the TV</button>`) as HTMLButtonElement;
       onTv.onclick = async () => {
-        msg.textContent = '';
-        const res = await playOnTv(d.id, { trailer: true });
+        showLine(msg, '');
+        const res = await playOnTv(d.id, { trailer: true, button: onTv });
         if (res.ok) {
           video?.pause();
-          msg.textContent = 'The trailer is playing on the TV.';
-        } else if (!res.busy) msg.textContent = res.message;
+          showLine(msg, 'The trailer is playing on the TV.');
+        } else if (!res.busy) showLine(msg, res.message, 'err');
       };
       two.append(onTv);
     }
     if (['movie', 'episode', 'video'].includes(d.type)) {
       const film = frag(`<button type="button" class="btn accent big" data-play data-testid="play-film">Play the film</button>`) as HTMLButtonElement;
       film.onclick = async () => {
-        msg.textContent = '';
-        const res = await playOnTv(d.id);
+        showLine(msg, '');
+        const res = await playOnTv(d.id, { button: film });
         if (res.ok) {
           video?.pause();
-          msg.textContent = 'Playing on the TV.';
-        } else if (!res.busy) msg.textContent = res.message;
+          showLine(msg, res.note ? `Playing on the TV. ${res.note}` : 'Playing on the TV.');
+        } else if (!res.busy) showLine(msg, res.message, 'err');
       };
       two.append(film);
     } else two.append(frag(`<a class="btn accent big" href="${href('item', d.id)}">Open ${esc(d.name)}</a>`));

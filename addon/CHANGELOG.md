@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.4
+
+- Play waits up to a minute for the TV to switch on and open Jamfin, and the button says "Starting on <TV>…" meanwhile. No more "The TV didn't answer in time" while the film is in fact starting.
+- The "someone is watching" alert goes away by itself once they stop, and "Got it" only applies to your next play.
+- A film's page shows when the TV is playing it ("Playing on <TV> · 43:47") with a button to open the remote, instead of an out-of-date Resume.
+- Error messages look like errors and say what the TV reported; the note about playing without your own profile now shows.
+- On the TV: tapping an empty spot no longer changes the bias light; Next chapter is off on the last chapter; all times use one format; the header no longer says PLAYING while the TV is off.
+- The TV bar only says Jamfin opens by itself when your Jamfin integration can start it; otherwise it asks you to open Jamfin on the TV.
+- The top bar shows the film or library name.
+- Easier to read and tap: stronger colours for hints, NOW and the gold buttons in day mode, wider A–Z letters, a fade on the filter row when there are more filters, and SUBTITLES fits in the desktop TV panel.
+
 ## 0.1.3
 
 - Fixed: audio track, subtitles and chapters did nothing. The add-on didn't find the TV's controls when the TV's media player has a numbered entity id or a `_media_player` unique id (as the Jamfin integration registers it).

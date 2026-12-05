@@ -75,11 +75,12 @@ function has14(tv: JamfinTv, states: Map<string, HaState>, name: string): boolea
 }
 
 export function featuresOf(tv: JamfinTv | undefined, states: Map<string, HaState>): Features {
-  if (!tv) return { v14: false, bias: false };
+  if (!tv) return { v14: false, bias: false, launch: false };
   const bias = v14Attr(tv, states, 'bias');
   return {
     v14: has14(tv, states, 'profiles') || has14(tv, states, 'server') || has14(tv, states, 'active_profile'),
     bias: isObj(bias) && bias.available === true,
+    launch: v14Attr(tv, states, 'can_launch') === true,
   };
 }
 

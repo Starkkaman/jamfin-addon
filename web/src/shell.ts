@@ -35,18 +35,24 @@ export function setTvRail(fn: (slot: HTMLElement) => void) {
   renderTv();
 }
 
+/** The integration starts Jamfin itself when asked to play (a launch / power-on entity is configured). */
+export const canLaunch = (): boolean => (session.tv?.features ?? session.features)?.launch === true;
+
+/** What to do to play when Jamfin isn't open: only promise it opens by itself when the integration can do that. */
+export const openHint = (): string => (canLaunch() ? 'Jamfin opens when you play' : 'Open Jamfin on the TV to play');
+
 /** TV strip text: the TV's name and what it's doing. */
 export function tvLine(): { name: string; state: string; dot: 'off' | 'on' | 'play' } {
   const tv = session.tv;
   const name = tv?.name ?? session.tvs.find((t) => t.id === session.tvId)?.name ?? '';
   if (!session.tvs.length && !tv) return { name: 'NO TV', state: 'No Jamfin TV in Home Assistant yet', dot: 'off' };
-  if (!tv || !tv.available || tv.power !== 'on') return { name, state: 'TV off · Jamfin opens when you play', dot: 'off' };
+  if (!tv || !tv.available || tv.power !== 'on') return { name, state: `TV off · ${openHint()}`, dot: 'off' };
   const title = tv.item?.title ? (tv.item.series ? `${tv.item.series} · ${tv.item.title}` : tv.item.title) : null;
   if (tv.playing || tv.paused) {
     const who = tv.activeProfile?.name ? ` · ${tv.activeProfile.name}` : '';
     return { name, state: `${tv.paused ? 'Paused' : 'Playing'}${title ? ` ${title}` : ''}${who}`, dot: 'play' };
   }
-  return { name, state: tv.jamfinOpen ? 'Jamfin is open' : 'TV on · Jamfin opens when you play', dot: 'on' };
+  return { name, state: tv.jamfinOpen ? 'Jamfin is open' : `TV on · ${openHint()}`, dot: 'on' };
 }
 
 let root: HTMLElement;

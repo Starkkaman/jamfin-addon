@@ -53,7 +53,7 @@ describe('Jamfin device discovery', () => {
 describe('features and on-demand attributes', () => {
   it('protocol 1.4 detected from the media player; server URL from server.url', () => {
     const { tvs, states } = load();
-    expect(featuresOf(tvs[0]!, states)).toEqual({ v14: true, bias: false });
+    expect(featuresOf(tvs[0]!, states)).toEqual({ v14: true, bias: false, launch: false });
     expect(serverUrlOf(tvs[0]!, states)).toBe('http://jellyfin.invalid:8096');
   });
 
@@ -75,6 +75,15 @@ describe('features and on-demand attributes', () => {
   it('bias feature from protocol 1.5', () => {
     const { tvs, states } = load({ bias: true });
     expect(featuresOf(tvs[0]!, states).bias).toBe(true);
+  });
+
+  it('launch only when the integration reports a launch / power-on entity (can_launch)', () => {
+    const { tvs, states } = load({ launch: true });
+    expect(featuresOf(tvs[0]!, states).launch).toBe(true);
+    const mp = states.get('media_player.demo_tv')!;
+    states.set(mp.entity_id, { ...mp, attributes: { ...mp.attributes, can_launch: false } });
+    expect(featuresOf(tvs[0]!, states).launch).toBe(false);
+    expect(featuresOf(load().tvs[0]!, load().states).launch).toBe(false);
   });
 
   it('joinUrlOf reads the movie night join URL on demand', () => {

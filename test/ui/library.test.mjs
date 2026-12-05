@@ -45,7 +45,8 @@ before(async () => {
   let withTrailer = null;
   for (const f of all) {
     const d = await api(`item/${f.id}`);
-    if (d.trailers.local.length) { withTrailer = d; break; }
+    // Not the film the fake TV plays (its page shows the live position and the remote instead of Play).
+    if (d.trailers.local.length && d.name !== 'The Lantern Keeper') { withTrailer = d; break; }
   }
   const series = (await api(`items?parent=${shows.id}`)).items.find((s) => s.name);
   ids = { films, shows, filmCount: all.length, withTrailer, series };
