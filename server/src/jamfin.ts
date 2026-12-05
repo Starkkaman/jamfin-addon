@@ -35,8 +35,10 @@ export function discoverTvs(entities: HaEntity[], devices: HaDevice[]): JamfinTv
       mediaPlayer: mp.entity_id,
       entities: {},
     };
-    const prefix = mp.unique_id ? `${mp.unique_id}_` : null;
-    const objPrefix = `${objectOf(mp.entity_id)}_`;
+    // The integration's unique ids are `<tv id>_<key>`, the media player's `<tv id>_media_player` (older builds: `<tv id>`).
+    // The media player's entity id can carry a `_2`-style suffix that its siblings don't (e.g. after a re-add).
+    const prefix = mp.unique_id ? `${mp.unique_id.replace(/_media_player$/, '')}_` : null;
+    const objPrefix = `${objectOf(mp.entity_id).replace(/_\d+$/, '')}_`;
     for (const e of jamfin) {
       if (e.device_id !== mp.device_id || e === mp) continue;
       let key: string;

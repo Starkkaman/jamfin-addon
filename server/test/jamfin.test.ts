@@ -38,6 +38,16 @@ describe('Jamfin device discovery', () => {
     expect(tv.name).toBe('Den screen');
     expect(tv.entities['sensor.movie_night']).toBe('sensor.demo_tv_movie_night');
   });
+  it('maps sibling entities when the media player has a numbered entity id (real HA after a re-add)', () => {
+    const { home } = load();
+    const entities = (home.entities as unknown as HaEntity[]).map((e) => (e.entity_id === 'media_player.demo_tv' ? { ...e, entity_id: 'media_player.demo_tv_3' } : e));
+    const tv = discoverTvs(entities, home.devices as unknown as HaDevice[])[0]!;
+    expect(tv.entities['select.audio_track']).toBe('select.demo_tv_audio_track');
+    expect(tv.entities['select.subtitle_track']).toBe('select.demo_tv_subtitle_track');
+    expect(tv.entities['select.chapter']).toBe('select.demo_tv_chapter');
+    const noIds = entities.map((e) => ({ ...e, unique_id: undefined }) as HaEntity);
+    expect(discoverTvs(noIds, home.devices as unknown as HaDevice[])[0]!.entities['select.chapter']).toBe('select.demo_tv_chapter');
+  });
 });
 
 describe('features and on-demand attributes', () => {

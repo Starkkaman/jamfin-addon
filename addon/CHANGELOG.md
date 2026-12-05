@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Fixed: audio track, subtitles and chapters did nothing. The add-on didn't find the TV's controls when the TV's media player has a numbered entity id or a `_media_player` unique id (as the Jamfin integration registers it).
+
 ## 0.1.2
 
 - The library keeps working while the TV is off or Jamfin is closed: the add-on remembers the last Jellyfin server the TV reported.

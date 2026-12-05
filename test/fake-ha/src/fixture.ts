@@ -186,7 +186,7 @@ export function buildDemoHome(opts: DemoHomeOptions = {}): DemoHome {
         hidden_by: null,
         unique_id: uniqueId,
       });
-    reg(tv.mediaPlayer, tv.jamfinId);
+    reg(tv.mediaPlayer, `${tv.jamfinId}_media_player`); // as the real integration registers it
     for (const [domain, key] of TV_ENTITIES) reg(`${domain}.${slug}_${key}`, `${tv.jamfinId}_${key}`);
 
     const on = i === 0;
