@@ -38,6 +38,8 @@ export interface Settings {
   version: 1;
   /** Chosen TV (Jamfin device id) per HA user id. */
   tvChoice: Record<string, string>;
+  /** The last Jellyfin server URL a TV reported: the library keeps working while the TV is off. */
+  lastServerUrl?: string;
 }
 
 /** Key of the guest account in accounts.json (HA user ids are hex, so this can't collide). */

@@ -131,12 +131,17 @@ export async function startApp(opts: AppOptions): Promise<App> {
   let tvEntities = new Set<string>();
 
   const jellyfin = new Jellyfin({
+    // The TV's current server, else the last one a TV reported (remembered in /data, so the library works with the TV
+    // off or Jamfin closed), else the jellyfin_url option.
     baseUrl: () => {
       for (const tv of tvs) {
         const url = serverUrlOf(tv, states);
-        if (url) return url;
+        if (url) {
+          if (url !== store.settings.lastServerUrl) void store.updateSettings({ lastServerUrl: url });
+          return url;
+        }
       }
-      return opts.jellyfinUrl || null;
+      return store.settings.lastServerUrl || opts.jellyfinUrl || null;
     },
     ...(opts.jellyfinTimeoutMs ? { timeoutMs: opts.jellyfinTimeoutMs } : {}),
   });
@@ -204,7 +209,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
 
   await ha.subscribeEntities((all, changed) => {
     states = all;
-    if (changed.some((id) => tvEntities.has(id))) hub.update();
+    if (changed.some((id) => tvEntities.has(id))) {
+      hub.update();
+      // Remember the server the TV reports, for when the TV is off.
+      for (const tv of tvs) {
+        const url = serverUrlOf(tv, states);
+        if (url && url !== store.settings.lastServerUrl) void store.updateSettings({ lastServerUrl: url });
+      }
+    }
   });
   for (const ev of REGISTRY_EVENTS) await ha.subscribeEvents(ev, reloadRegistrySoon);
   const onJamfin = (e: HaEvent) => {
