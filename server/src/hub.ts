@@ -32,6 +32,8 @@ interface Browser {
   queue: unknown[];
   /** Last `tv` message sent (JSON), to skip duplicates. */
   lastTv: string;
+  /** Last TV list sent (JSON): the picker shows each TV's off / on / playing, so state changes resend it. */
+  lastTvs: string;
 }
 
 type Msg = Record<string, unknown>;
@@ -68,7 +70,11 @@ export class Hub {
       },
     });
     this.pushThrottle = new Throttle(PUSH_INTERVAL_MS, () => {
-      for (const b of this.browsers) if (b.ready) this.pushTv(b);
+      for (const b of this.browsers) {
+        if (!b.ready) continue;
+        this.pushTvs(b);
+        this.pushTv(b);
+      }
     });
   }
 
@@ -84,7 +90,7 @@ export class Hub {
   }
 
   attach(ws: WebSocket, user: HaUser) {
-    const b: Browser = { ws, user, ready: false, queue: [], lastTv: '' };
+    const b: Browser = { ws, user, ready: false, queue: [], lastTv: '', lastTvs: '' };
     this.browsers.add(b);
     // Listen at once: messages that arrive before the hello is out are queued, not lost.
     ws.on('message', (raw) => {
@@ -101,7 +107,9 @@ export class Hub {
     ws.on('error', () => this.browsers.delete(b));
     void this.helloUser(user)
       .then((u) => {
-        this.send(b, { type: 'hello', version: VERSION, user: u, ...this.tvList(user.id), features: this.features(user.id) });
+        const list = this.tvList(user.id);
+        b.lastTvs = JSON.stringify(list);
+        this.send(b, { type: 'hello', version: VERSION, user: u, ...list, features: this.features(user.id) });
         this.pushTv(b, true);
         b.ready = true;
         for (const m of b.queue.splice(0)) void this.handle(b, m);
@@ -122,6 +130,15 @@ export class Hub {
   private tvList(userId: string) {
     const states = this.deps.states();
     return { tvs: this.deps.tvs().map((t) => tvSummary(t, states)), tvId: this.tvFor(userId)?.id ?? null };
+  }
+
+  /** Send the TV list when it differs from the last one this browser got (`force`: always). */
+  private pushTvs(b: Browser, force = false) {
+    const list = this.tvList(b.user.id);
+    const raw = JSON.stringify(list);
+    if (!force && raw === b.lastTvs) return;
+    b.lastTvs = raw;
+    this.send(b, { type: 'tvs', ...list });
   }
 
   private features(userId: string) {
@@ -155,7 +172,7 @@ export class Hub {
   tvsChanged() {
     for (const b of this.browsers) {
       if (!b.ready) continue;
-      this.send(b, { type: 'tvs', ...this.tvList(b.user.id) });
+      this.pushTvs(b, true);
       this.pushTv(b);
     }
   }
@@ -165,7 +182,9 @@ export class Hub {
     for (const b of this.browsers) {
       if (b.user.id !== userId || !b.ready) continue;
       const u = await this.helloUser(b.user);
-      this.send(b, { type: 'hello', version: VERSION, user: u, ...this.tvList(userId), features: this.features(userId) });
+      const list = this.tvList(userId);
+      b.lastTvs = JSON.stringify(list);
+      this.send(b, { type: 'hello', version: VERSION, user: u, ...list, features: this.features(userId) });
       this.pushTv(b, true);
     }
   }
@@ -221,7 +240,7 @@ export class Hub {
     // Every browser of this user follows the choice; tell them before waiting for the disk.
     for (const o of this.browsers) {
       if (o.user.id !== b.user.id || !o.ready) continue;
-      this.send(o, { type: 'tvs', ...this.tvList(b.user.id) });
+      this.pushTvs(o, true);
       this.pushTv(o, true);
     }
     await write;

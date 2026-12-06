@@ -5,6 +5,9 @@ export interface MenuOption {
   label: string;
   value: string;
   on?: boolean;
+  /** Second line under the label (e.g. a TV's state) and a state dot before it. */
+  sub?: string;
+  dot?: 'off' | 'on' | 'play';
 }
 
 let open: { box: HTMLElement; anchor: HTMLElement; close: () => void } | null = null;
@@ -13,10 +16,10 @@ export function closeMenu() {
   open?.close();
 }
 
-export function menu(anchor: HTMLElement, groups: { title?: string; options: MenuOption[] }[], onPick: (value: string) => void) {
+export function menu(anchor: HTMLElement, groups: { title?: string; options: MenuOption[] }[], onPick: (value: string) => void, cls = '') {
   if (open?.anchor === anchor) return closeMenu();
   closeMenu();
-  const box = el('div', 'menu');
+  const box = el('div', cls ? `menu ${cls}` : 'menu');
   box.setAttribute('role', 'menu');
   for (const g of groups) {
     if (g.title) box.append(el('span', 'kick menu-k', g.title));
@@ -25,7 +28,20 @@ export function menu(anchor: HTMLElement, groups: { title?: string; options: Men
       b.type = 'button';
       b.setAttribute('role', 'menuitemradio');
       b.setAttribute('aria-checked', String(!!o.on));
-      b.textContent = o.label;
+      if (o.sub !== undefined || o.dot) {
+        if (o.dot) {
+          const d = el('i', `dot ${o.dot}`);
+          d.setAttribute('aria-hidden', 'true');
+          b.append(d);
+        }
+        const n = el('span', 'menu-n');
+        n.textContent = o.label;
+        const sub = el('span', 'menu-s');
+        sub.textContent = o.sub ?? '';
+        const t = el('span', 'menu-t');
+        t.append(n, sub);
+        b.append(t);
+      } else b.textContent = o.label;
       b.dataset.value = o.value;
       b.onclick = () => {
         close();

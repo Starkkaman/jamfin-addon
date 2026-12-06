@@ -9,6 +9,7 @@ import { icons } from '../icons';
 import { biasLabel, biasLine, chapterLine, clock, hasMedia, kicker, positionNow, quiet, segmentLabel, send, stopQuestion, stopSig, switchHtml, titleOf } from '../remote';
 import type { View } from '../router';
 import { canLaunch } from '../shell';
+import { canPick, pickerHtml } from '../tvpicker';
 import type { TvState } from '../types';
 import { onMessage, session } from '../ws';
 
@@ -35,7 +36,7 @@ export function idleCard(tv: TvState | null): HTMLElement {
     jamfin = tv?.jamfinOpen ? 'Jamfin is open and ready.' : canLaunch() ? 'Jamfin isn’t open: it opens when you play something.' : 'Jamfin isn’t open: open it on the TV to play.';
   }
   return frag(`<div class="card-note idle" data-testid="tv-idle">
-    <span class="kick">${esc(name.toUpperCase() || 'THE TV')}</span>
+    ${canPick() ? `<div class="tvpick-row">${pickerHtml(`ON ${name.toUpperCase()}`)}</div>` : `<span class="kick">${esc(name.toUpperCase() || 'THE TV')}</span>`}
     <h2>Nothing is playing</h2>
     <p>${esc(power)}${jamfin ? `<br><span class="dim">${esc(jamfin)}</span>` : ''}</p>
     <div class="two">
@@ -58,6 +59,7 @@ export function tvView(): View {
 
   const build = () => {
     root.replaceChildren(
+      frag(`<div class="tvpick-row" data-p="pick" hidden></div>`),
       frag(`<div class="tvh" data-p="head"></div>`),
       frag(`<div class="tvread">
         <span class="readout" data-p="time" aria-label="Position">0:00</span>
@@ -266,6 +268,10 @@ export function tvView(): View {
     }
     // A push with the TV near the seek target ends the hold.
     if (hold && Math.abs(positionNow(t) - hold.t) < 5) hold = null;
+    keyed(parts.pick!, JSON.stringify([canPick(), t.name]), () => {
+      parts.pick!.hidden = !canPick();
+      parts.pick!.innerHTML = canPick() ? pickerHtml(`ON ${t.name.toUpperCase()}`) : '';
+    });
     const poster = sized(t.item?.poster, 160);
     keyed(parts.head!, JSON.stringify([poster, kicker(t), titleOf(t), chapterLine(t)]), () => {
       parts.head!.innerHTML = `${poster ? `<img src="${esc(poster)}" alt="">` : '<span class="noposter"></span>'}

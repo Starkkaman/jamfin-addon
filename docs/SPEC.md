@@ -13,6 +13,11 @@ what is playing, runs Jamfin's movie night game, and gives every Home Assistant 
 - Play on the TV as the person's own Jellyfin profile: Resume / From start / episode. If another profile is playing,
   a blocking alert at the top ("<name> is watching <title> on the TV (<pos> in)"); Play stays disabled until the
   user taps **Got it**; the next play then sends `force: true`.
+  A series nobody has started gets "Play S1 · E1" (Jellyfin's next up, else the first episode the account hasn't
+  watched; specials last); started series keep Resume / Next up.
+- Several Jamfin TVs: the "ON <TV>" header of the desktop rail and of On the TV is a button (only with 2+ TVs) that
+  opens a small list (name + off / on / playing); picking sends `tv.select` (stored per HA user) and play, remote,
+  busy alert and rail follow that TV. The `tvs` list (`TvSummary.state`) is re-pushed when a TV's state changes.
 - "On the TV" remote: artwork, readout timecode + left, chapter-tick scrubber (drag = seek), prev chapter / −10 /
   play-pause / +30 / next chapter, Skip <segment> when available, Chapters / Audio / Subtitles lists, Stop (asks
   first, inline, when the TV plays under someone else's profile or the viewer is a guest; 6 s or a TV change cancels).

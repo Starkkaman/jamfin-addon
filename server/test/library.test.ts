@@ -239,6 +239,12 @@ describe('library API', () => {
     const ep = await getJson<LibraryDetail>(`/api/library/item/${hexId('episode:Neighbours of Fennick Lane:1:3')}`);
     expect(ep).toMatchObject({ type: 'episode', seriesName: 'Neighbours of Fennick Lane', index: 3, seasonIndex: 1 });
     expect(ep.media!.audio[0]!.label).toBe('English · Dolby Digital+ 5.1');
+    // Not started: Jellyfin's next up is empty, so the first episode the account hasn't watched.
+    const fresh = await getJson<LibraryDetail>(`/api/library/item/${observatory.Id}`);
+    expect(fresh.nextUp).toMatchObject({ name: 'Episode 1 of season 1', index: 1, seasonIndex: 1, positionS: 0, watched: false });
+    // Started (a resume point, nothing finished): that episode with its position.
+    expect(series.nextUp).toMatchObject({ index: 1, seasonIndex: 1 });
+    expect(series.nextUp!.positionS).toBeGreaterThan(0);
     const harbour = byName('Harbour Tales');
     const box = await getJson<LibraryDetail>(`/api/library/item/${harbour.Id}`);
     expect(box.children!.map((c) => c.id).sort()).toEqual([...harbour.childIds].sort());

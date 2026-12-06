@@ -93,6 +93,17 @@ h1,h2,h3,p{margin:0}
 .menu-i:hover{background:var(--slab2)}
 .menu-i[aria-checked=true]{color:var(--accent);font-weight:500}
 .menu-i[aria-checked=true]::after{content:"●";font-size:12px}
+.tvmenu .menu-i{min-height:56px;justify-content:flex-start;gap:12px}
+.tvmenu .menu-i[aria-checked=true]::after{margin-left:auto}
+.menu-t{display:flex;flex-direction:column;gap:2px;min-width:0}
+.menu-n{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.menu-s{font-size:13px;color:var(--dim);font-weight:400}
+.tvpick{min-height:44px;display:inline-flex;align-self:flex-start;align-items:center;gap:6px;max-width:100%;padding:0 2px;border:0;border-bottom:1px dashed var(--line2);background:none;color:var(--fg);text-align:left;cursor:pointer}
+.tvpick .kick{color:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tvpick svg{flex:none}
+.tvpick:hover,.tvpick[aria-expanded=true]{color:var(--accent);border-bottom-color:var(--accent)}
+.tvpick-row{display:flex;min-width:0}
+.tvpick-row[hidden]{display:none}
 
 /* ---------- sections, rows, cards ---------- */
 .sec{display:flex;flex-direction:column;gap:8px;margin-top:18px}

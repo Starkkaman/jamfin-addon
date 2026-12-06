@@ -22,6 +22,8 @@ let busy: Busy | null = null;
 let forceNext = false;
 /** Whose film the forced play stops (for the hint under the buttons). */
 let stopping: string | null = null;
+/** The TV the alert / pending force is about: picking another TV drops both. */
+let aboutTv: string | null = null;
 const subs = new Set<() => void>();
 const changed = () => {
   syncButtons();
@@ -41,11 +43,12 @@ export function syncButtons(root: ParentNode = document) {
   }
 }
 
-/** The alert and the pending force follow the TV: when the other profile stopped (or the TV is idle) they go. */
+/** The alert and the pending force follow the TV: when the other profile stopped (or the TV is idle), or another
+ *  TV was picked, they go. */
 function followTv() {
   if (!busy && !forceNext) return;
   const tv = session.tv;
-  const active = !!tv && tv.available && (tv.playing || tv.paused);
+  const active = aboutTv === session.tvId && !!tv && tv.available && (tv.playing || tv.paused);
   if (busy && active && (tv.activeProfile?.name ?? busy.profileName) === busy.profileName) return;
   if (!busy && active) return;
   busy = null;
@@ -54,7 +57,7 @@ function followTv() {
   changed();
 }
 onMessage((m) => {
-  if (m.type === 'tv' || m.type === 'hello') followTv();
+  if (m.type === 'tv' || m.type === 'tvs' || m.type === 'hello') followTv();
 });
 
 /** The selected TV's name ("the TV" when unknown). */
@@ -160,6 +163,7 @@ export async function playOnTv(itemId: string, opts: { fromStart?: boolean; trai
     return { ok: true, note: typeof note === 'string' && note ? note : null };
   }
   if (r.code === 'busy') {
+    aboutTv = session.tvId;
     busy = {
       profileName: typeof r.profileName === 'string' ? r.profileName : 'Someone',
       title: typeof r.title === 'string' ? r.title : null,

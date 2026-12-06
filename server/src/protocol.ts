@@ -17,6 +17,8 @@ export interface TvSummary {
   id: string;
   name: string;
   available: boolean;
+  /** For the TV picker: off (or unavailable), on, or playing (paused counts as playing). */
+  state: 'off' | 'on' | 'playing';
 }
 
 export interface Features {

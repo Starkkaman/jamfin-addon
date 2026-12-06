@@ -554,11 +554,22 @@ export class Library {
       trailers: { local: localTrailers, remote },
     };
     if (seasons) detail.seasons = (seasons.Items ?? []).map(toItem);
-    if (type === 'Series') detail.nextUp = nextUp?.Items?.[0] ? toItem(nextUp.Items[0]) : null;
+    if (type === 'Series') {
+      const next = nextUp?.Items?.[0] ?? (await soft(this.firstUnwatched(ctx, id), null));
+      detail.nextUp = next ? toItem(next) : null;
+    }
     if (episodes) detail.episodes = (episodes.Items ?? []).map((e) => ({ ...toItem(e), overview: str(e.Overview) ?? '' }));
     if (children) detail.children = (children.Items ?? []).map(toItem);
     if (similar) detail.similar = (similar.Items ?? []).map(toItem);
     return detail;
+  }
+
+  /** A series nobody started (Jellyfin's next up is empty): its first episode the account hasn't watched (specials
+   *  last), so the page can offer "Play S1 · E1". */
+  private async firstUnwatched(ctx: LibraryContext, seriesId: string): Promise<JfItem | null> {
+    const eps = (await ctx.session.episodes(ctx.userId, seriesId)).Items ?? [];
+    const order = (e: JfItem) => ((e.ParentIndexNumber ?? 0) === 0 ? 1e6 : (e.ParentIndexNumber ?? 0) * 1000) + (e.IndexNumber ?? 0);
+    return [...eps].filter((e) => e.Type === 'Episode' && e.UserData?.Played !== true).sort((a, b) => order(a) - order(b))[0] ?? null;
   }
 
   async setPlayed(ctx: LibraryContext, id: string, watched: boolean): Promise<PlayedResult> {

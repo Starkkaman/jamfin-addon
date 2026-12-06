@@ -86,7 +86,10 @@ export function featuresOf(tv: JamfinTv | undefined, states: Map<string, HaState
 
 export function tvSummary(tv: JamfinTv, states: Map<string, HaState>): TvSummary {
   const mp = states.get(tv.mediaPlayer);
-  return { id: tv.id, name: tv.name, available: Boolean(mp && mp.state !== 'unavailable') };
+  const available = Boolean(mp && mp.state !== 'unavailable');
+  const st = available ? mp!.state : 'off';
+  const state = ['playing', 'paused', 'buffering'].includes(st) ? 'playing' : ['off', 'standby', 'unknown'].includes(st) || !available ? 'off' : 'on';
+  return { id: tv.id, name: tv.name, available, state };
 }
 
 /** The movie night join URL (only for the browser that asks). */

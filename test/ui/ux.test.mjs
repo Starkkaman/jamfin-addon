@@ -190,3 +190,16 @@ describe('desktop rail: Continue watching', () => {
     await close();
   });
 });
+
+describe('one TV: no picker', () => {
+  test('the rail header and the On the TV header stay plain text', async () => {
+    const d = await open('ada', '#/', { viewport: DESKTOP });
+    await d.page.locator('#tv-rail .kick').first().waitFor();
+    assert.equal(await d.page.locator('[data-tvpick]').count(), 0);
+    await d.close();
+    const p = await open('ada', '#/tv');
+    await p.page.locator('#view .kick').first().waitFor();
+    assert.equal(await p.page.locator('[data-tvpick]').count(), 0);
+    await p.close();
+  });
+});

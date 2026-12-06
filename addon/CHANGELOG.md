@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6
+
+- With two or more Jamfin TVs you can pick which one you control: tap "ON <TV>" at the top of the TV panel (on a computer) or of On the TV (on a phone). A small list shows each TV and whether it is off, on or playing. Play, the remote, the "someone is watching" alert and the TV panel then all follow the TV you picked. Your choice is remembered. With one TV nothing changes.
+- A show you haven't started now has a "Play S1 · E1" button (the first episode you haven't watched), which plays on the TV like any other play. Shows you have started keep their Resume or Next up button.
+
 ## 0.1.5
 
 - Stop asks first when the TV is playing someone else's film, episode or trailer: the Stop button becomes "Stop Ada's film?" with "Stop it" and "Keep playing". It goes back by itself after 6 seconds or when the TV changes. Your own film still stops with one tap.

@@ -32,7 +32,7 @@ describe('hub', () => {
       type: 'hello',
       version: VERSION,
       user: { id: ADA.id, name: 'Ada', isAdmin: true, linked: false, jellyfinName: null },
-      tvs: [{ id: s.ha.home.tvs[0]!.deviceId, name: 'Demo TV', available: true }],
+      tvs: [{ id: s.ha.home.tvs[0]!.deviceId, name: 'Demo TV', available: true, state: 'playing' }],
       tvId: s.ha.home.tvs[0]!.deviceId,
       features: { v14: true, bias: false, launch: false },
     });
@@ -159,6 +159,23 @@ describe('hub with two TVs', () => {
     expect(again.messages[0]!.tvId).toBe(tvA!.deviceId);
     a1.send({ type: 'tv.select', id: 2, tvId: 'nope' });
     expect(await a1.next((m) => m.type === 'result' && m.id === 2)).toMatchObject({ ok: false, code: 'unknown_tv' });
+  });
+
+  it('each TV in the list says off / on / playing, and the list follows the other TV', async () => {
+    const [, tvB] = s.ha.home.tvs; // Demo Projector: off
+    const c = await connect(BRAM);
+    const hello = c.messages[0]!;
+    const states = () => Object.fromEntries((c.messages.filter((m) => m.type === 'tvs' || m.type === 'hello').at(-1)!.tvs as { name: string; state: string }[]).map((t) => [t.name, t.state]));
+    expect(hello.tvs).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'Demo TV', state: 'playing' }), expect.objectContaining({ name: 'Demo Projector', state: 'off' })]));
+    s.ha.setState(tvB!.mediaPlayer, 'idle', { friendly_name: 'Demo Projector' });
+    await c.next((m) => m.type === 'tvs' && (m.tvs as { name: string; state: string }[]).some((t) => t.name === 'Demo Projector' && t.state === 'on'));
+    expect(states()).toEqual({ 'Demo TV': 'playing', 'Demo Projector': 'on' });
+    const n = c.messages.filter((m) => m.type === 'tvs').length;
+    s.ha.patchAttributes(tvB!.mediaPlayer, { volume_level: 0.4 }); // same summary: no new list
+    await new Promise((r) => setTimeout(r, 400));
+    expect(c.messages.filter((m) => m.type === 'tvs').length).toBe(n);
+    s.ha.setState(tvB!.mediaPlayer, 'off', { friendly_name: 'Demo Projector' });
+    await c.next((m) => m.type === 'tvs' && (m.tvs as { name: string; state: string }[]).some((t) => t.name === 'Demo Projector' && t.state === 'off'));
   });
 
   it('a newly registered TV reaches open browsers', async () => {

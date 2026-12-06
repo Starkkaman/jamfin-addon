@@ -76,7 +76,7 @@ server/ — Node 22 + TS (ws)
   src/library-types.ts — library REST wire types (re-exported by protocol.ts); image URLs = relative art/... paths
   src/store.ts — /data/accounts.json (0600, {haUserId → account}, guest under "@guest") + /data/settings.json
                  (TV choice per user); atomic serialised writes; publicAccount() without token
-  src/hub.ts — /api/ws per browser: hello, TV state push (throttled ≤ 4/s, deduped), tv.select (per user, broadcast
+  src/hub.ts — /api/ws per browser: hello, TV state + TV list (off/on/playing) pushes (throttled ≤ 4/s, deduped), tv.select (per user, broadcast
                before disk), tv.* → TvControl, night.* → MovieNight, stubs (account.*)
   src/protocol.ts — wire types (type-only; the web app imports them)
   src/log.ts — levelled logger (JAMFIN_LOG_LEVEL)
@@ -105,7 +105,7 @@ web/ — Vite + TS, no framework (base './' for ingress)
   src/play.ts — tv.play + the busy alert (follows session.tv; Got it → only the next play sends force: true),
                 "Starting on <TV>…" button state, showLine() (error lines role=alert / quiet lines)
   src/theme.ts — day / night: auto (prefers-color-scheme) + setting (localStorage), themeControl()
-  src/menu.ts — popover menu (sort, genre, decade); src/components.ts — cards, rows, sections, not-linked card
+  src/menu.ts — popover menu (sort, genre, decade; optional state line + dot per option); src/components.ts — cards, rows, sections, not-linked card
   src/dom.ts, src/format.ts, src/icons.ts — helpers, clocks / runtimes / meta, inline icons
   src/views/home.ts — #/ Continue watching, Next up, Recently added per library, Collections, libraries
   src/views/browse.ts — #/browse/:viewId media browser (tabs, search, sort, filters, A–Z rail, infinite scroll; state
@@ -126,6 +126,8 @@ web/ — Vite + TS, no framework (base './' for ingress)
                   ownPlayback / stopQuestion (Stop asks first for someone else's playback)
   src/tvrail.ts — desktop right rail via setTvRail (compact remote: art, progress, −10 / play / +30, pickers, bias;
                   nothing playing: the viewer's Continue watching, ≤ 6 rows with a play key)
+  src/tvpicker.ts — TV picker (2+ TVs): "ON <TV>" header button (rail + On the TV) → list of TVs with off / on /
+                   playing → tv.select
   src/types.ts — wire types re-exported from server/src/protocol.ts
   public/fonts/ — Jost + IBM Plex Mono woff2 with OFL licence files (bundled, no CDN)
   vite.config.ts — dev server on 127.0.0.1, proxy /api (+ws) and /art → server
@@ -181,6 +183,8 @@ test/ui/ — Playwright UI tests (run: pw-node --test --test-concurrency=1 test/
   ux.test.mjs — 0.1.5: Stop confirm (other profile / guest, wording, 6 s + TV-change cancel, 390/768/1280 day/night),
                 rail Continue watching (rows, detail link, play key, hidden while playing / for guests);
                 JAMFIN_UX_SHOTS=<dir> saves screenshots
+  ux2.test.mjs — 0.1.6: TV picker with two TVs (rail + phone header, states, tv.select, play / busy alert follow,
+                 Escape, sizes day / night), unstarted series "Play S1 · E1" (play flow, busy alert, started keeps next up)
   accounts.test.mjs — link via the TV (declined / timeout / waiting + cancel / approved), code, password (cleared),
                       unlink, admin list + guest section
 

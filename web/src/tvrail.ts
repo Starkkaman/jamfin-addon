@@ -12,6 +12,7 @@ import { playOnTv, syncButtons } from './play';
 import { href } from './router';
 import { biasLabel, chapterLine, clock, hasMedia, positionNow, quiet, send, switchHtml, titleOf } from './remote';
 import { tvLine } from './shell';
+import { pickerHtml } from './tvpicker';
 import type { LibraryItem, TvState } from './types';
 import { session } from './ws';
 
@@ -29,7 +30,7 @@ function art(t: TvState): string {
 function head(t: TvState | null): string {
   const name = (t?.name ?? tvLine().name) || 'THE TV';
   const who = t?.activeProfile?.name ? ` · AS ${t.activeProfile.name}` : '';
-  return `<span class="kick">ON ${esc(name.toUpperCase())}${esc(who.toUpperCase())}</span>`;
+  return pickerHtml(`ON ${name.toUpperCase()}${who.toUpperCase()}`);
 }
 
 const RESUME_MAX = 6;
@@ -94,7 +95,7 @@ function render(s: HTMLElement) {
   const t = session.tv;
   if (!hasMedia(t)) {
     const l = tvLine();
-    const sig = `idle|${t?.name}|${l.state}`;
+    const sig = `idle|${t?.name}|${l.state}|${session.tvs.length}`;
     if (s.dataset.sig !== sig) {
       s.dataset.sig = sig;
       s.innerHTML = `${head(t)}<p class="tvr-state"><i class="dot ${l.dot}" aria-hidden="true"></i>${esc(l.state)}</p><a class="btn" href="#/tv">Open the remote</a>
@@ -105,7 +106,7 @@ function render(s: HTMLElement) {
   }
   resumeStale = true;
   const ch = t.chapter !== null ? t.chapters[t.chapter] : undefined;
-  const sig = JSON.stringify(['p', t.name, t.activeProfile, t.item, t.playing, t.duration, ch, t.chapter, t.audio.current, t.subtitles.current, t.bias, t.chapters.length, t.audio.options.length, t.subtitles.options.length]);
+  const sig = JSON.stringify(['p', session.tvs.length, t.name, t.activeProfile, t.item, t.playing, t.duration, ch, t.chapter, t.audio.current, t.subtitles.current, t.bias, t.chapters.length, t.audio.options.length, t.subtitles.options.length]);
   if (s.dataset.sig !== sig) {
     s.dataset.sig = sig;
     const b = t.bias;
