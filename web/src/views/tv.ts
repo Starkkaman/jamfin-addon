@@ -1,11 +1,12 @@
 // #/tv "On the TV": the remote for what Jamfin plays. Header (poster, PLAYING · AS <profile> / PAUSED, title,
 // chapter), readout timecode (extrapolated while playing) + time left, a chapter-tick scrubber (drag, tv.seek on
 // release), transport (prev chapter / −10 / play-pause / +30 / next chapter), Skip <segment>, the bias light block
-// (only when the TV reports one), Chapters | Audio | Subtitles lists, Stop. Nothing playing: an idle card.
+// (only when the TV reports one), Chapters | Audio | Subtitles lists, Stop (asks first, inline, when the TV plays under
+// someone else's profile). Nothing playing: an idle card.
 // The page is built once per mode (idle / playing) and updated in place, so a drag or a list scroll survives pushes.
 import { el, esc, frag, sized } from '../dom';
 import { icons } from '../icons';
-import { biasLabel, biasLine, chapterLine, clock, hasMedia, kicker, positionNow, quiet, segmentLabel, send, switchHtml, titleOf } from '../remote';
+import { biasLabel, biasLine, chapterLine, clock, hasMedia, kicker, positionNow, quiet, segmentLabel, send, stopQuestion, stopSig, switchHtml, titleOf } from '../remote';
 import type { View } from '../router';
 import { canLaunch } from '../shell';
 import type { TvState } from '../types';
@@ -81,11 +82,37 @@ export function tvView(): View {
       </div>`),
       frag(`<div class="tvlist" data-p="list" role="tabpanel"></div>`),
       frag(`<p class="quiet" data-p="msg" role="status"></p>`),
-      frag(`<button type="button" class="btn stop" data-act="stop">Stop and go to Jamfin home</button>`),
+      frag(`<div class="stopbox" data-p="stopbox"></div>`),
     );
     parts = {};
     for (const e of root.querySelectorAll<HTMLElement>('[data-p]')) parts[e.dataset.p!] = e;
     wireScrub(parts.scrub!);
+    asking = null;
+    renderStop();
+  };
+
+  /** Stop under someone else's profile asks first: the key turns into an inline confirm row (6 s, or until the TV
+   *  changes). `asking` holds the TV signature the question was about. */
+  let asking: string | null = null;
+  let askTimer = 0;
+  const renderStop = (question?: string) => {
+    const box = parts.stopbox;
+    if (!box) return;
+    if (asking && question) {
+      box.innerHTML = `<div class="stop-ask" role="group" aria-label="Confirm stop" data-testid="stop-ask">
+        <p></p>
+        <div class="two"><button type="button" class="btn danger" data-act="stop-yes">Stop it</button><button type="button" class="btn" data-act="stop-no">Keep playing</button></div>
+      </div>`;
+      box.querySelector('p')!.textContent = question;
+      box.querySelector<HTMLButtonElement>('[data-act=stop-no]')!.focus();
+    } else box.innerHTML = `<button type="button" class="btn stop" data-act="stop">Stop and go to Jamfin home</button>`;
+    fit();
+  };
+  const cancelAsk = () => {
+    clearTimeout(askTimer);
+    if (asking === null) return;
+    asking = null;
+    renderStop();
   };
 
   const say = (t: string | null) => quiet(parts.msg!, t);
@@ -128,8 +155,19 @@ export function tvView(): View {
           return void run({ type: 'tv.skipSegment' });
         case 'bias':
           return void run({ type: 'tv.bias', on: !t.bias?.on });
-        case 'stop':
+        case 'stop': {
+          const q = stopQuestion(t);
+          if (!q) return void run({ type: 'tv.stop' });
+          asking = stopSig(t);
+          clearTimeout(askTimer);
+          askTimer = window.setTimeout(cancelAsk, 6000);
+          return renderStop(q);
+        }
+        case 'stop-yes':
+          cancelAsk();
           return void run({ type: 'tv.stop' });
+        case 'stop-no':
+          return cancelAsk();
       }
     });
     root.addEventListener('change', (e) => {
@@ -208,9 +246,12 @@ export function tvView(): View {
 
   const update = () => {
     const t = tv();
+    if (asking !== null && asking !== stopSig(t)) cancelAsk();
     if (!hasMedia(t)) {
       if (mode !== 'idle') {
         mode = 'idle';
+        asking = null;
+        clearTimeout(askTimer);
         parts = {};
         root.classList.remove('tall');
       }
@@ -330,6 +371,7 @@ export function tvView(): View {
     dispose() {
       off();
       clearInterval(timer);
+      clearTimeout(askTimer);
       window.removeEventListener('resize', fit);
     },
   };

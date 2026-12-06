@@ -115,15 +115,17 @@ web/ — Vite + TS, no framework (base './' for ingress)
   src/views/search.ts — #/search?q= grouped results
   src/views/tv.ts — #/tv On the TV remote: header, readout (extrapolated), chapter-tick scrubber (seek on release),
                    transport, Skip <segment>, bias block (only when available), Chapters / Audio / Subtitles lists,
-                   Stop; idle card; phone = one screen (list scrolls inside) unless too short
+                   Stop (inline confirm for someone else's playback); idle card; phone = one screen (list scrolls inside) unless too short
   src/views/night.ts — #/night movie night (gold): setup → night.start; live phases (lobby / reveal / match /
                        countdown / tie / bracket / champion), host keys (admins / host), join → new tab (URL never
                        in the page), champion → tv.play
   src/views/accounts.ts — #/accounts status card, link via the TV (account.progress pushes + countdown), code and
                           password fallbacks (password field cleared), unlink with confirmation, admin list + guest,
                           theme setting
-  src/remote.ts — shared remote helpers: position now, labels, bias words, send() with a quiet error line
-  src/tvrail.ts — desktop right rail via setTvRail (compact remote: art, progress, −10 / play / +30, pickers, bias)
+  src/remote.ts — shared remote helpers: position now, labels, bias words, send() with a quiet error line,
+                  ownPlayback / stopQuestion (Stop asks first for someone else's playback)
+  src/tvrail.ts — desktop right rail via setTvRail (compact remote: art, progress, −10 / play / +30, pickers, bias;
+                  nothing playing: the viewer's Continue watching, ≤ 6 rows with a play key)
   src/types.ts — wire types re-exported from server/src/protocol.ts
   public/fonts/ — Jost + IBM Plex Mono woff2 with OFL licence files (bundled, no CDN)
   vite.config.ts — dev server on 127.0.0.1, proxy /api (+ws) and /art → server
@@ -176,6 +178,9 @@ test/ui/ — Playwright UI tests (run: pw-node --test --test-concurrency=1 test/
   fixes.test.mjs — 0.1.4 fixes: remote taps, readout / chapter keys, slow play "Starting on", busy alert lifetime +
                    single force, film page while the TV plays it, notes vs error lines (1.3 + guest stack), strip copy
                    (can_launch), titles, contrast, rail column, A–Z width, chip fade
+  ux.test.mjs — 0.1.5: Stop confirm (other profile / guest, wording, 6 s + TV-change cancel, 390/768/1280 day/night),
+                rail Continue watching (rows, detail link, play key, hidden while playing / for guests);
+                JAMFIN_UX_SHOTS=<dir> saves screenshots
   accounts.test.mjs — link via the TV (declined / timeout / waiting + cancel / approved), code, password (cleared),
                       unlink, admin list + guest section
 

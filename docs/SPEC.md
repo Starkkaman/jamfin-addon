@@ -14,7 +14,9 @@ what is playing, runs Jamfin's movie night game, and gives every Home Assistant 
   a blocking alert at the top ("<name> is watching <title> on the TV (<pos> in)"); Play stays disabled until the
   user taps **Got it**; the next play then sends `force: true`.
 - "On the TV" remote: artwork, readout timecode + left, chapter-tick scrubber (drag = seek), prev chapter / −10 /
-  play-pause / +30 / next chapter, Skip <segment> when available, Chapters / Audio / Subtitles lists, Stop.
+  play-pause / +30 / next chapter, Skip <segment> when available, Chapters / Audio / Subtitles lists, Stop (asks
+  first, inline, when the TV plays under someone else's profile or the viewer is a guest; 6 s or a TV change cancels).
+  Desktop rail with nothing playing: the viewer's own Continue watching (≤ 6 rows; row → detail, play key → the TV).
   Bias light block when the TV has one: on/off + mode (Match the picture / Film colour / Warm white) + brightness.
 - Movie night: setup (theme from the integration's list, films per player 1–5, max rating, max length, unwatched
   only) → "Open the lobby on <TV>"; live phases (lobby, reveal, match, countdown, tie, bracket, champion) with host

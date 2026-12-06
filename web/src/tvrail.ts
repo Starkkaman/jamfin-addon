@@ -1,12 +1,18 @@
 // Desktop right rail (≥ 1024 px, via setTvRail): the compact remote. ON <TV> · AS <profile>, artwork, title,
 // progress, −10 / play-pause / +30, Chapter / Audio / Subtitles rows that open pickers, the bias switch. Nothing
-// playing: the TV's state and a link to the remote. (No movie night button here: it lives in the nav.)
+// playing: the TV's state, a link to the remote and the viewer's Continue watching (their own linked account's resume
+// items, as on the library home; up to 6 rows: poster, title, progress, time left; row → detail, play key → the TV).
+// (No movie night button here: it lives in the nav.)
+import { api } from './api';
 import { esc, sized } from './dom';
+import { episodeCode, left } from './format';
 import { icons } from './icons';
 import { menu } from './menu';
+import { playOnTv, syncButtons } from './play';
+import { href } from './router';
 import { biasLabel, chapterLine, clock, hasMedia, positionNow, quiet, send, switchHtml, titleOf } from './remote';
 import { tvLine } from './shell';
-import type { TvState } from './types';
+import type { LibraryItem, TvState } from './types';
 import { session } from './ws';
 
 let slot: HTMLElement | null = null;
@@ -26,16 +32,78 @@ function head(t: TvState | null): string {
   return `<span class="kick">ON ${esc(name.toUpperCase())}${esc(who.toUpperCase())}</span>`;
 }
 
+const RESUME_MAX = 6;
+/** Refetch the list when it is older than this (the server caches the home for 30 s). */
+const RESUME_TTL_MS = 60_000;
+let resume: { key: string; items: LibraryItem[]; at: number } | null = null;
+let resumeLoading: string | null = null;
+/** Something played since the list was fetched: progress moved. */
+let resumeStale = false;
+
+/** Whose list: only a viewer with their own linked account (a guest view shows nothing extra). */
+const resumeKey = () => (session.account?.linked ? (session.account.jellyfinUserId ?? session.account.jellyfinName ?? 'me') : null);
+
+function resumeRow(it: LibraryItem): string {
+  const ep = it.type === 'episode' && it.seriesName;
+  const title = ep ? it.seriesName! : it.name;
+  const sub = ep ? [episodeCode(it), left(it)].filter(Boolean).join(' · ') : left(it);
+  const img = sized(it.images.primary ?? it.images.thumb, 120);
+  const pct = Math.min(100, Math.max(0, it.progress * 100)).toFixed(1);
+  return `<div class="tvr-cw" data-id="${esc(it.id)}">
+    <a href="${href('item', it.id)}" aria-label="${esc(ep ? `${title}, ${episodeCode(it)}` : title)}">
+      <span class="tvr-cw-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : ''}</span>
+      <span class="tvr-cw-x"><span class="tvr-cw-t">${esc(title)}</span>${sub ? `<span class="tvr-cw-s">${esc(sub)}</span>` : ''}<span class="prog"><span style="width:${pct}%"></span></span></span>
+    </a>
+    <button type="button" class="iconb" data-play data-cw="${esc(it.id)}" aria-label="${esc(`Play ${title} on the TV`)}">${icons.play}</button>
+  </div>`;
+}
+
+function drawResume(s: HTMLElement) {
+  const box = s.querySelector<HTMLElement>('[data-p=resume]');
+  if (!box) return;
+  const key = resumeKey();
+  const items = key && resume?.key === key ? resume.items.slice(0, RESUME_MAX) : [];
+  const html = items.length
+    ? `<section class="tvr-resume" data-testid="rail-resume" aria-label="Continue watching"><h2 class="kick">CONTINUE WATCHING</h2>${items.map(resumeRow).join('')}</section>`
+    : '';
+  // Unchanged: keep the buttons (one may be showing "Starting on…").
+  if (box.dataset.html === html) return;
+  box.dataset.html = html;
+  box.innerHTML = html;
+  syncButtons(box);
+}
+
+function loadResume(s: HTMLElement) {
+  const key = resumeKey();
+  drawResume(s);
+  if (!key || resumeLoading === key) return;
+  if (resume?.key === key && !resumeStale && Date.now() - resume.at < RESUME_TTL_MS) return;
+  resumeLoading = key;
+  resumeStale = false;
+  api
+    .home()
+    .then((h) => (resume = { key, items: h.continueWatching.slice(0, RESUME_MAX), at: Date.now() }))
+    .catch(() => (resume = { key, items: [], at: Date.now() }))
+    .finally(() => {
+      resumeLoading = null;
+      if (slot && !hasMedia(session.tv)) drawResume(slot);
+    });
+}
+
 function render(s: HTMLElement) {
   const t = session.tv;
   if (!hasMedia(t)) {
     const l = tvLine();
     const sig = `idle|${t?.name}|${l.state}`;
-    if (s.dataset.sig === sig) return;
-    s.dataset.sig = sig;
-    s.innerHTML = `${head(t)}<p class="tvr-state"><i class="dot ${l.dot}" aria-hidden="true"></i>${esc(l.state)}</p><a class="btn" href="#/tv">Open the remote</a>`;
+    if (s.dataset.sig !== sig) {
+      s.dataset.sig = sig;
+      s.innerHTML = `${head(t)}<p class="tvr-state"><i class="dot ${l.dot}" aria-hidden="true"></i>${esc(l.state)}</p><a class="btn" href="#/tv">Open the remote</a>
+        <div data-p="resume"></div><p class="quiet" data-p="msg" role="status"></p>`;
+    }
+    loadResume(s);
     return;
   }
+  resumeStale = true;
   const ch = t.chapter !== null ? t.chapters[t.chapter] : undefined;
   const sig = JSON.stringify(['p', t.name, t.activeProfile, t.item, t.playing, t.duration, ch, t.chapter, t.audio.current, t.subtitles.current, t.bias, t.chapters.length, t.audio.options.length, t.subtitles.options.length]);
   if (s.dataset.sig !== sig) {
@@ -87,7 +155,17 @@ function tick() {
   if (f) f.style.width = `${t.duration ? Math.min(100, (pos / t.duration) * 100).toFixed(2) : 0}%`;
 }
 
+async function playResume(b: HTMLButtonElement) {
+  const msg = slot?.querySelector<HTMLElement>('[data-p=msg]');
+  const r = await playOnTv(b.dataset.cw!, { button: b });
+  if (!msg || !msg.isConnected) return;
+  if (r.ok) quiet(msg, r.note, 'ok');
+  else if (!r.busy) quiet(msg, r.message);
+}
+
 function onClick(e: MouseEvent) {
+  const cw = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-cw]');
+  if (cw) return void playResume(cw);
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-act],[data-pick]');
   const t = session.tv;
   if (!b || !t || !slot) return;

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5
+
+- Stop asks first when the TV is playing someone else's film, episode or trailer: the Stop button becomes "Stop Ada's film?" with "Stop it" and "Keep playing". It goes back by itself after 6 seconds or when the TV changes. Your own film still stops with one tap.
+- On a computer, the TV panel shows your Continue watching list when nothing is playing: tap a film to open its page, or its play button to start it on the TV.
+
 ## 0.1.4
 
 - Play waits up to a minute for the TV to switch on and open Jamfin, and the button says "Starting on <TV>…" meanwhile. No more "The TV didn't answer in time" while the film is in fact starting.

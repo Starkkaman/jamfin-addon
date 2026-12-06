@@ -320,6 +320,9 @@ h1,h2,h3,p{margin:0}
 .lrow-empty{padding:14px 12px;color:var(--dim)}
 .tvv .quiet:empty,.tvv .err:empty{display:none}
 .btn.stop{width:100%}
+.stopbox{display:flex;flex-direction:column}
+.stop-ask{display:flex;flex-direction:column;gap:8px;padding:10px;background:var(--slab);border:1px solid var(--accent)}
+.stop-ask p{margin:0;font-size:15px;font-weight:500;overflow-wrap:anywhere}
 /* Too much for one screen (bias on, short phones): the page scrolls and the list keeps a fixed height. */
 @media (max-width:1023px){.tvv.tall{height:auto}.tvv.tall .tvlist{flex:none;height:192px}}
 
@@ -341,6 +344,20 @@ h1,h2,h3,p{margin:0}
 .tvr-v{font-size:14px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tvr-bias{display:flex;align-items:center;gap:10px;border:1px solid var(--line);padding:6px 10px}
 .tvrail .quiet:empty,.tvrail .err:empty{display:none}
+/* rail: Continue watching (nothing playing) */
+.tvr-resume{display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--line);padding-top:12px;margin-top:4px}
+.tvr-cw{display:flex;align-items:center;gap:4px}
+.tvr-cw>a{flex:1;min-width:0;min-height:64px;display:flex;align-items:center;gap:10px;padding:4px 0}
+.tvr-cw>a:hover .tvr-cw-t{text-decoration:underline}
+.tvr-cw-img{width:38px;aspect-ratio:2/3;flex:none;position:relative;background:var(--readout);overflow:hidden}
+.tvr-cw-img img{width:100%;height:100%;object-fit:cover;display:block}
+.tvr-cw-x{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.tvr-cw-t{font-size:15px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tvr-cw-s{font:400 13px/1.2 var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tvr-cw .prog{position:relative;display:block;height:4px}
+.tvr-cw .iconb{border:1px solid var(--line);background:var(--slab2)}
+.tvr-cw .iconb:hover{border-color:var(--line2)}
+.tvr-cw .iconb:disabled{opacity:.35}
 
 /* movie night (gold) */
 .nightv{--accent:var(--gold)}

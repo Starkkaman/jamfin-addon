@@ -5,7 +5,7 @@ import { esc } from './dom';
 import { clock } from './format';
 import { showLine, tvMessage } from './play';
 import type { ClientMessage, TvItem, TvState } from './types';
-import { request } from './ws';
+import { request, session } from './ws';
 
 /** Seconds into the media now (moves while playing). */
 export function positionNow(tv: TvState | null): number {
@@ -43,6 +43,28 @@ export function kicker(tv: TvState): string {
   if (!tv.playing) return tv.power === 'on' ? 'STOPPED' : 'TV OFF';
   return tv.activeProfile?.name ? `PLAYING · AS ${tv.activeProfile.name.toUpperCase()}` : 'PLAYING';
 }
+
+/** The TV plays under the viewer's own linked profile (a guest or an unlinked viewer never owns it). */
+export function ownPlayback(tv: TvState): boolean {
+  const a = session.account;
+  const p = tv.activeProfile;
+  if (!p) return true; // no profile info (protocol 1.3): nobody to ask about
+  if (!a?.linked) return false;
+  if (p.id && a.jellyfinUserId) return p.id === a.jellyfinUserId;
+  // A private profile withholds its id: fall back to the name.
+  return !!a.jellyfinName && p.name.toLowerCase() === a.jellyfinName.toLowerCase();
+}
+
+/** "Stop Ada’s film?" when Stop should ask first (someone else's playback), else null. */
+export function stopQuestion(tv: TvState): string | null {
+  if (ownPlayback(tv)) return null;
+  if (tv.kind === 'trailer' || tv.kind === 'preview') return 'Stop the trailer?';
+  const name = tv.activeProfile?.name || 'someone';
+  return `Stop ${name}’s ${tv.kind === 'episode' ? 'episode' : 'film'}?`;
+}
+
+/** What a pending Stop confirm is about: any change here cancels it. */
+export const stopSig = (tv: TvState | null) => JSON.stringify([session.tvId, tv?.item?.id ?? null, tv?.item?.title ?? null, tv?.kind ?? null, tv?.activeProfile ?? null, !!tv && hasMedia(tv)]);
 
 export const BIAS_LABEL: Record<string, string> = { picture: 'Match the picture', film: 'Film colour', warm: 'Warm white' };
 export const BIAS_DESC: Record<string, string> = { picture: 'Follows the colours on screen', film: 'Holds this film’s colour', warm: 'Soft warm white behind the TV' };

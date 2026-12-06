@@ -81,6 +81,8 @@ export type AccountErrorCode =
 export interface AccountStatus {
   linked: boolean;
   jellyfinName: string | null;
+  /** The linked Jellyfin user id (not a secret; the browser compares it with the TV's active profile). */
+  jellyfinUserId: string | null;
   serverName: string | null;
   method: LinkMethod | null;
   /** Unlinked and a guest account exists: browsing (read-only) as the guest. */

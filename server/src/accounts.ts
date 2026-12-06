@@ -196,8 +196,8 @@ export class Accounts {
 
   status(haUserId: string): AccountStatus {
     const a = this.deps.store.account(haUserId);
-    if (a) return { linked: true, jellyfinName: a.jellyfinName || null, serverName: a.serverName || null, method: a.method ?? null, asGuest: false };
-    return { linked: false, jellyfinName: null, serverName: null, method: null, asGuest: this.guestActive() };
+    if (a) return { linked: true, jellyfinName: a.jellyfinName || null, jellyfinUserId: a.jellyfinUserId || null, serverName: a.serverName || null, method: a.method ?? null, asGuest: false };
+    return { linked: false, jellyfinName: null, jellyfinUserId: null, serverName: null, method: null, asGuest: this.guestActive() };
   }
 
   guestStatus(): GuestStatus {

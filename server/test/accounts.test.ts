@@ -80,7 +80,7 @@ describe('accounts', () => {
       const r = await call(c, { type: 'account.linkViaTv', profileId: BRAM_PROFILE });
       expect(r).toMatchObject({
         ok: true,
-        data: { status: { linked: true, jellyfinName: 'Bram', serverName: 'Demo Library', method: 'tv', asGuest: false } },
+        data: { status: { linked: true, jellyfinName: 'Bram', jellyfinUserId: BRAM_PROFILE, serverName: 'Demo Library', method: 'tv', asGuest: false } },
       });
       // The TV was asked with the Quick Connect code, the profile and the requester's HA display name.
       const call0 = s.ha.calls.find((x) => x.service === 'link_account')!;
@@ -300,7 +300,7 @@ describe('accounts', () => {
       await start();
       const bram = await link(s, BRAM.id, 'Bram');
       const me = await ingressRequest(s.url('/api/accounts/me'), { user: BRAM });
-      expect(me.json()).toEqual({ linked: true, jellyfinName: 'Bram', serverName: null, method: null, asGuest: false });
+      expect(me.json()).toEqual({ linked: true, jellyfinName: 'Bram', jellyfinUserId: s.jf.userByName('Bram')!.Id, serverName: null, method: null, asGuest: false });
       const list = await ingressRequest(s.url('/api/accounts'), { user: ADA });
       expect(list.status).toBe(200);
       expect(list.text()).not.toContain(bram);
@@ -320,7 +320,7 @@ describe('accounts', () => {
       expect(r).toMatchObject({ ok: true, data: { guest: { configured: 'Guest', linked: true, jellyfinName: 'Guest' } } });
       expect(s.app.store.account(ADA.id)).toBeUndefined(); // Ada's own link is untouched
       const guestId = s.jf.userByName('Guest')!.Id;
-      expect(s.app.accounts.status(CLEO.id)).toEqual({ linked: false, jellyfinName: null, serverName: null, method: null, asGuest: true });
+      expect(s.app.accounts.status(CLEO.id)).toEqual({ linked: false, jellyfinName: null, jellyfinUserId: null, serverName: null, method: null, asGuest: true });
       expect(s.app.store.token(CLEO.id)?.guest).toBe(true);
       expect(s.app.accounts.profileFor(CLEO.id)).toEqual({ jellyfinUserId: guestId, guest: true });
       const cleo = await connect(CLEO);
