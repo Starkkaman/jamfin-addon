@@ -92,6 +92,41 @@ The add-on gives play_item / start_movie_night 60 s (power-on + launch wait + re
 Everything v1.4 is feature-detected: missing → the related UI hides or falls back (e.g. manual server URL, no
 "confirm on the TV" linking, play without profile).
 
+## Movie night (add-on game)
+The add-on runs the whole game (`server/src/night/`, rules ported from Jamfin TV's movie night v3); the TV does nothing
+until "Play on the TV" (the normal play flow). Players: HA users (seat `ha:<HA user id>`, default name = HA display
+name) and, in a later task, guests with a one-night link. Wire types: `server/src/night/protocol.ts`.
+- Rules: 12 players, names ≤ 20, 60 joins a night; first to join hosts; away after 45 s without a heartbeat (not
+  counted for "everyone voted"); in the lobby a player away 180 s with no picks is dropped; the same seat rejoining keeps
+  its player. Picks 1–5 (default 2), only films fitting theme + host filters. Start: host with ≥ 2 distinct films, or by
+  itself (auto on) when ≥ 2 present players all have their picks. Bracket: distinct films in first-pick order, next
+  power of 2, random byes straight into round 2, round-1 pairs swapped so one picker's films don't meet where avoidable.
+  All voted → Results in 3 s; tie → coin in 5 s; after a result → next matchup in 6 s; next matchup opens after 5 s
+  (the first waits for the picks reveal). Auto off: the host presses every step.
+- Secrecy (`NightEngine.view`): before the bracket nobody sees others' picks (players show counts); votes only show as
+  "voted" until the result; from the bracket on, entries carry "picked by" names.
+- Push `{type: 'night2', view: NightView}` to every HA-user socket on each change (own projection, deduped), and after
+  `hello`. NightView: v, phase (idle|lobby|reveal|match|countdown|tie|bracket|champion), me (own picks, dropped notice,
+  vote) or null, players (counts, ready, voted, away, host), picksEach, theme, filters, auto, paused, canStart (host),
+  entries (none in the lobby), bracket rounds, match (round, no/of, a, b, voters/voted, sudden), last (winner, votes,
+  how), countdown (kind, leftMs, ms, waitMs), introMs (picks reveal), champion.
+- Commands (each answered by `result`; failures carry `code`: no_night, not_joined, full, joins, name, name_taken,
+  gone, not_now, host_only, picks_full, already, unfit, unknown_film, rate_limited, not_linked, bad_request):
+  - `night2.join {name?}` opens the lobby when idle (HA users only) or joins; `night2.leave`; `night2.rename {name}`;
+    `night2.view` → view; `night2.heartbeat` (every ~15 s on the night page).
+  - `night2.themes` → `{themes}`: Anything + the viewer's library genres (Categories themes later).
+  - `night2.films {query?, start?, limit ≤ 100}` → `{films, start, total}`: the viewer's own Jellyfin films (linked or
+    guest account) that fit tonight's theme + filters, A–Z.
+  - `night2.pick {filmId}` / `night2.unpick {filmId}` (lobby); `night2.vote {side: 0|1}` (changeable until the result);
+    `night2.react` (later: rate-limited).
+  - Host: `night2.host.start`, `.end` (back to idle), `.show` (fire the armed step now / next step), `.flip` (coin now),
+    `.revote`, `.pause {paused}`, `.auto {on}`, `.theme {themeId}` ('any' | 'genre:<Name>'), `.filters {filters}`
+    (partial: maxRating G|PG|PG-13|R|NC-17|null, unratedOk, fromYear/toYear, maxMinutes, unwatchedOnly, minScore,
+    genresIn/Out), `.picks {n}`, `.handover {playerId}`, `.remove {playerId}`. A theme or filter change drops picks
+    that no longer fit and tells their owners (`me.dropped`).
+- HA event `jamfin_addon_movienight` `{phase, jellyfin_item_id?, title?}` (via `fire_event`) on every phase change;
+  champion carries the film's id and title.
+
 ## Privacy (public repo)
 No household names, IPs, hostnames, real film titles in code, tests, fixtures, docs or screenshots. Fixtures use an
 invented "Demo Library". `tools/privacy-check.sh` (denylist file outside the repo + generic IP/token patterns)

@@ -1,12 +1,15 @@
 // Browser websocket hub (/api/ws). One connection per browser, each tied to the HA user of its upgrade request.
 // On connect: hello (version, user, TVs, features) and the chosen TV's state; afterwards TV state is pushed when
 // its HA entities change (throttled to ≤ 4/s, deduplicated per browser). Commands: tv.select; tv.* (TvControl,
-// tv.ts) and night.* (MovieNight, movienight.ts; night.join's URL only to the asking browser); account.* (accounts.ts); the rest are stubs.
+// tv.ts) and night.* (MovieNight, movienight.ts; night.join's URL only to the asking browser); account.* (accounts.ts);
+// night2.* (the add-on's own movie night, night/room.ts: each browser gets its own view, pushed on every change).
+// The rest are stubs.
 import type { WebSocket } from 'ws';
 import { HaError, type HaState } from './ha.js';
 import { featuresOf, tvSummary, type JamfinTv } from './jamfin.js';
 import { log } from './log.js';
 import { MovieNight } from './movienight.js';
+import { NightRoom, type NightAccess } from './night/room.js';
 import type { HelloUser, ServerMessage } from './protocol.js';
 import type { AccountContext, AccountReply } from './accounts.js';
 import type { Store } from './store.js';
@@ -23,6 +26,12 @@ export interface HubDeps {
   callService(domain: string, service: string, data?: Record<string, unknown>, target?: Record<string, unknown>): Promise<unknown>;
   /** account.* commands (accounts.ts). */
   accounts?: { command(ctx: AccountContext, msg: Record<string, unknown>): Promise<AccountReply> };
+  /** night2.*: a HA user's Jellyfin access (Library.context; throws not_linked). Without it night2 films fail. */
+  nightAccess?(haUserId: string, deviceName: string): NightAccess;
+  /** Fires an HA event (movie night phases). */
+  fireEvent?(eventType: string, data: Record<string, unknown>): Promise<unknown>;
+  /** Engine clock/timers/RNG (tests). */
+  nightEngine?: ConstructorParameters<typeof NightRoom>[0]['engine'];
 }
 
 interface Browser {
@@ -34,6 +43,10 @@ interface Browser {
   lastTv: string;
   /** Last TV list sent (JSON): the picker shows each TV's off / on / playing, so state changes resend it. */
   lastTvs: string;
+  /** Last night2 view sent (JSON). */
+  lastNight: string;
+  /** HA display name (night2 default player name). */
+  name: string;
 }
 
 type Msg = Record<string, unknown>;
@@ -56,8 +69,19 @@ export class Hub {
   private tvControl: TvControl;
   private night: MovieNight;
   private pushThrottle: Throttle;
+  /** night2: the add-on's own movie night. */
+  readonly nightRoom: NightRoom;
 
   constructor(private deps: HubDeps) {
+    this.nightRoom = new NightRoom({
+      access: (id, name) => {
+        if (!deps.nightAccess) throw Object.assign(new Error('not linked'), { code: 'not_linked' });
+        return deps.nightAccess(id, name);
+      },
+      ...(deps.fireEvent ? { fireEvent: deps.fireEvent } : {}),
+      ...(deps.nightEngine ? { engine: deps.nightEngine } : {}),
+      push: () => this.pushNightAll(),
+    });
     this.tvControl = new TvControl({ store: deps.store, callService: deps.callService });
     this.night = new MovieNight({
       store: deps.store,
@@ -90,7 +114,7 @@ export class Hub {
   }
 
   attach(ws: WebSocket, user: HaUser) {
-    const b: Browser = { ws, user, ready: false, queue: [], lastTv: '', lastTvs: '' };
+    const b: Browser = { ws, user, ready: false, queue: [], lastTv: '', lastTvs: '', lastNight: '', name: user.displayName || user.name || '' };
     this.browsers.add(b);
     // Listen at once: messages that arrive before the hello is out are queued, not lost.
     ws.on('message', (raw) => {
@@ -109,8 +133,10 @@ export class Hub {
       .then((u) => {
         const list = this.tvList(user.id);
         b.lastTvs = JSON.stringify(list);
+        b.name = u.name;
         this.send(b, { type: 'hello', version: VERSION, user: u, ...list, features: this.features(user.id) });
         this.pushTv(b, true);
+        this.pushNight(b, true);
         b.ready = true;
         for (const m of b.queue.splice(0)) void this.handle(b, m);
       })
@@ -163,6 +189,18 @@ export class Hub {
     if (b.ws.readyState === b.ws.OPEN) b.ws.send(raw);
   }
 
+  /** Each browser's own night2 view, when it differs from the last one it got. */
+  private pushNight(b: Browser, force = false) {
+    const raw = JSON.stringify({ type: 'night2', view: this.nightRoom.view(b.user.id) } satisfies ServerMessage);
+    if (!force && raw === b.lastNight) return;
+    b.lastNight = raw;
+    if (b.ws.readyState === b.ws.OPEN) b.ws.send(raw);
+  }
+
+  private pushNightAll() {
+    for (const b of this.browsers) if (b.ready) this.pushNight(b);
+  }
+
   /** HA states changed: push each browser's TV if its state differs from what it last got (≤ 4/s). */
   update() {
     this.pushThrottle.schedule();
@@ -200,6 +238,10 @@ export class Hub {
     if (msg.type.startsWith('account.') && this.deps.accounts) {
       const reply = await this.deps.accounts.command({ user: b.user, push: (m) => this.send(b, m) }, msg);
       return this.reply(b, id, reply);
+    }
+    if (msg.type.startsWith('night2.')) {
+      log.debug(`${msg.type} by ${b.user.id}`);
+      return this.reply(b, id, await this.nightRoom.command({ id: b.user.id, name: b.name }, msg));
     }
     try {
       switch (msg.type) {
@@ -248,6 +290,7 @@ export class Hub {
 
   close() {
     this.pushThrottle.cancel();
+    this.nightRoom.close();
     for (const b of this.browsers) b.ws.close(1001, 'shutting down');
     this.browsers.clear();
   }

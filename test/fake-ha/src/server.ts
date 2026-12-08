@@ -431,6 +431,9 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
       case 'unsubscribe_events':
         c.subs.delete(msg.subscription as number);
         return ok(null);
+      case 'fire_event':
+        broadcast(String(msg.event_type), isObj(msg.event_data) ? msg.event_data : {});
+        return ok({ context: { id: `ctx_fire_${++ctxCounter}`, parent_id: null, user_id: null } });
       case 'config/device_registry/list':
         return ok(home.devices);
       case 'config/entity_registry/list':

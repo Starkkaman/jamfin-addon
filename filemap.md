@@ -77,7 +77,18 @@ server/ — Node 22 + TS (ws)
   src/store.ts — /data/accounts.json (0600, {haUserId → account}, guest under "@guest") + /data/settings.json
                  (TV choice per user); atomic serialised writes; publicAccount() without token
   src/hub.ts — /api/ws per browser: hello, TV state + TV list (off/on/playing) pushes (throttled ≤ 4/s, deduped), tv.select (per user, broadcast
-               before disk), tv.* → TvControl, night.* → MovieNight, stubs (account.*)
+               before disk), tv.* → TvControl, night.* → MovieNight, stubs (account.*); night2.* → NightRoom (own view pushed per browser)
+  src/night/ — movie night in the add-on (docs/SPEC.md "Movie night (add-on game)"):
+    protocol.ts — night2 wire types (NightView, night2.* messages; re-exported by protocol.ts)
+    rules.ts — constants (players, timers, picks), revealMs, cleanName, RNG (shuffle, seeded)
+    ratings.ts — age ladder G/PG/PG-13/R/NC-17 + rating label → age (US/UK/DE/FR/NL/bare ages)
+    filters.ts — FilmLite, ThemeFilter, fits, host filters (applyFilters, combine), filmView
+    themes.ts — Anything + genre (+ Categories later) themes, tabs, search, Random (≥ 8 films)
+    bracket.ts — entries (merge duplicates), seed (byes, same-picker swaps), play order, round names, decide, coin
+    engine.ts — NightEngine state machine (injectable clock/timers/RNG): players, away/drop, picks, start, votes,
+                countdowns (results/coin/next/open), tie, champion, host controls, per-seat secret view, phase events
+    room.ts — NightRoom: night2.* commands for HA users, films from the viewer's Jellyfin (cached 60 s), error texts,
+              HA event jamfin_addon_movienight via fire_event
   src/protocol.ts — wire types (type-only; the web app imports them)
   src/log.ts — levelled logger (JAMFIN_LOG_LEVEL)
   src/version.ts — version from server/package.json
@@ -92,6 +103,10 @@ server/ — Node 22 + TS (ws)
           no token leak, two TVs), ha (client vs the fake HA), tv-state (normaliser + throttle), tv (every command's
           service call, busy, v1.3 fallback, bias, throttled pushes), movienight (start/control/permission/phases,
           join URL only to the asker: not in broadcasts, logs or /data)
+  test/night/ — fakes.ts (FakeTime timers, Demo Film), bracket (sizes 2–60, byes, merge, same-picker property),
+                filters (ratings, filters, themes), engine (players, away/drop, secrecy property, picks, auto start,
+                votes → results/next/open, tie → coin, host controls, phase events), hub (night2 via the websocket:
+                lobby push, films/themes, secret picks, not_linked, fire_event)
 
 web/ — Vite + TS, no framework (base './' for ingress)
   index.html — #app host; src/main.ts — entry: theme, routes (registerRoute), websocket, shell, desktop TV rail
@@ -152,7 +167,7 @@ test/fake-jellyfin/ — fake Jellyfin for dev and tests
 test/fake-ha/ — fake Home Assistant for dev and tests
   src/fixture.ts — invented "Demo Home": HA users (Ada owner/admin, Bram, Cleo, Supervisor), 1–2 Jamfin TVs with
                    v1.3 entities (+ v1.4 profiles/active_profile/server, optional v1.5 bias), one non-Jamfin light
-  src/server.ts — fake HA websocket: auth, get_states, subscribe_events, registries, config/auth/list, call_service
+  src/server.ts — fake HA websocket: auth, get_states, subscribe_events, fire_event, registries, config/auth/list, call_service
                   (return_response) for jamfin play_item (profile/force → busy_other_profile), seek, browse,
                   start_movie_night, movienight_control/trailer, link_account (returns {status: prompted, timeout_s};
                   the simulated TV answers `linkResult` as a flat jamfin_event; approved authorizes the Quick Connect

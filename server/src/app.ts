@@ -193,6 +193,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     users,
     callService: (d, s, data, target) => ha.callService(d, s, data, target, false, serviceTimeoutMs(d, s, opts.playTimeoutMs)),
     accounts,
+    nightAccess: (haUserId, deviceName) => library.context({ haUserId, deviceName }),
+    fireEvent: (eventType, data) => ha.send('fire_event', { event_type: eventType, event_data: data }),
   });
   accounts.onChange = (userId: string) => void hub.refreshUser(userId).catch(() => undefined);
 
