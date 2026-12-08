@@ -1,0 +1,38 @@
+/* Movie night guest page (served by the guest listener at /j/<token>, outside HA ingress). House tokens from
+   app.css; no inline styles (the page's CSP has style-src 'self'). Text ≥ 15 / 13 / 12 px, targets ≥ 44 px. */
+.g{max-width:720px;margin:0 auto;min-height:100vh;min-height:100dvh;padding-bottom:calc(24px + var(--safe-b))}
+.g-top{position:sticky;top:0;z-index:5;min-height:var(--top);display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 16px;background:var(--ground);border-bottom:1px solid var(--line)}
+.g-top h1{font:500 20px/1.1 var(--ui);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.g-me{font:500 12px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--accent);white-space:nowrap}
+.g-body{display:flex;flex-direction:column;gap:16px;padding:16px}
+.g-h{font:500 24px/1.2 var(--ui)}
+.g-p{font-size:15px;line-height:1.45;color:var(--dim)}
+.g-err{font-size:15px;color:var(--err);min-height:20px}
+.g-form{display:flex;flex-direction:column;gap:12px}
+.g-in{min-height:48px;padding:0 12px;background:var(--readout);border:1px solid var(--line2);font-size:17px;color:var(--fg);border-radius:0}
+.g-in:focus{outline:none;border-color:var(--accent)}
+.g-note{padding:12px 14px;background:var(--slab);border:1px solid var(--line);font-size:15px;line-height:1.4}
+.g-note.warn{border-color:var(--warn)}
+.g-players{display:flex;flex-wrap:wrap;gap:6px}
+.g-player{min-height:36px;display:inline-flex;align-items:center;gap:8px;padding:0 10px;background:var(--slab2);border:1px solid var(--line);font-size:15px}
+.g-player.away{color:var(--dim)}
+.g-player .n{font:500 12px/1 var(--mono);color:var(--dim)}
+.g-player.ready .n{color:var(--live)}
+.g-tray{display:flex;flex-wrap:wrap;gap:6px}
+.g-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 10px}
+@media (min-width:600px){.g-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.g-film{display:flex;flex-direction:column;gap:4px;min-width:0;padding:0;border:0;background:none;text-align:left}
+.g-film .art{border:2px solid transparent}
+.g-film[aria-pressed=true] .art{border-color:var(--accent)}
+.g-film .tick{color:var(--accent)}
+.g-film:disabled{opacity:.45}
+.g-vs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.g-side{display:flex;flex-direction:column;gap:8px;min-width:0}
+.g-side.win .art{border:2px solid var(--gold)}
+.g-side .btn{width:100%}
+.g-side .btn[aria-pressed=true]{background:var(--sel);color:var(--on-sel);border-color:var(--sel)}
+.g-count{font:500 15px/1.2 var(--mono);color:var(--dim)}
+.g-big{font:500 28px/1.15 var(--ui)}
+.g-champ{display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center}
+.g-champ .art{width:min(60vw,280px);border:2px solid var(--gold)}
+.g-entries{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 10px}

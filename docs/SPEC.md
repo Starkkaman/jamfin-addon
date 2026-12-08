@@ -127,6 +127,62 @@ name) and, in a later task, guests with a one-night link. Wire types: `server/sr
 - HA event `jamfin_addon_movienight` `{phase, jellyfin_item_id?, title?}` (via `fire_event`) on every phase change;
   champion carries the film's id and title.
 
+## Guests (one-night links, `server/src/guest/`)
+Guests without an HA account join a night through a link the host makes. They are served by a **second listener**
+(add-on port 8098/tcp, enabled by default as 8098:8098) that is **not behind ingress**: it never reads
+`X-Remote-User-*` or any identity header and serves nothing of the panel. The owner's public reverse proxy forwards
+only `/j/` to it (plain HTTP + websockets, adding X-Forwarded-For / X-Forwarded-Proto).
+- Options: `guest_base_url` (public origin, e.g. `https://night.example.com`; empty = no links; the real value is set
+  in HA, never in the repo), `guest_trusted_proxy` (the proxy's address; only then is the rightmost X-Forwarded-For
+  entry the client address, else the socket address). run.sh → `JAMFIN_GUEST_PORT` / `_BASE_URL` / `_TRUSTED_PROXY`;
+  `startApp({guest})` starts it and exposes `app.guests` (GuestService).
+- Links (`links.ts`): token = `randomBytes(32)` base64url (256 bits), in memory as a SHA-256 digest only; lookups
+  compare digests with `timingSafeEqual` against every live link (no early exit). A link dies after 6 h, on
+  `revokeGuestLinks(nightId)` (the host takes links back / the night ends) or when the bridge provider returns null for
+  its night. ≤ 5 live links per night (the oldest goes). Logs name links `g1, g2…`, never tokens or seat cookies.
+- Routes (GET only; everything else 404/405): `/j/<token>` guest page (web/guest.html; sets the seat cookie
+  `jamfin_seat` = 32 random bytes, `Path=/j/<token>; HttpOnly; SameSite=Strict`, `Secure` when X-Forwarded-Proto is
+  https or, without that header, the base URL is https); `/j/<token>/` → 308; `/j/<token>/art/<id>` posters of
+  tonight's films only (id checked against `filmsTonight()`, bridge `artFor`, no Jellyfin URL or token anywhere);
+  `/j/<token>/ws` websocket (Origin must be the base origin or the request's host); `/j/assets/*`, `/j/fonts/*`.
+  Unknown / expired token: 404 ("over" page), night ended: 410.
+- Headers on every response: CSP `default-src 'self'` (script/style/img/font 'self', connect 'self' + the base
+  origin's ws(s), `base-uri 'none'`, `form-action 'none'`, `frame-ancestors 'none'`), `Referrer-Policy: no-referrer`,
+  nosniff, `X-Frame-Options: DENY`, COOP/CORP same-origin, Permissions-Policy, HSTS when https.
+- Limits (`limits.ts`, defaults in `DEFAULT_LIMITS`): joins 8 per address and 30 per link per 10 min; 20 unknown tokens
+  per address per 10 min (then 429 for everything from it); 6 sockets per address, 40 per link; 10 messages/s per
+  socket; 600 posters/min per address; max players and joins per night come from the engine.
+- Wire (`guest/protocol.ts`): server → `guest.hello {name|null}` (name = this device already has a seat: a reload
+  rejoins it), `guest.joined {name}`, `night2 {view}` (the engine's own NightView), `result`, `guest.ended`. Page →
+  `guest.join {name}` (1–20 chars, control characters out; needs the seat cookie, else `cookies`), `guest.films` →
+  `{films, start, total}`, and the player messages `night2.leave|rename|view|heartbeat|pick|unpick|vote|react`
+  (validated; `night2.host.*` → `host_only`, anything else → `bad_request`; picks outside tonight → `unfit`).
+- Page (`web/guest.html`, `web/src/guest/`; same tokens + fonts as the panel, no inline styles): name → lobby (players
+  with pick counts, secret picks tray, tonight's film grid with search) → picks reveal / bracket → match (Vote A / B,
+  voted count, countdowns) → result → champion (no Play on the TV) → "over". Heartbeat every 15 s; reconnects.
+  The panel's night screens could replace these views later.
+
+**The seam the hub implements** (`guest/bridge.ts`): `app.guests.setBridgeProvider((nightId) => bridge | null)` with
+```ts
+interface GuestGameBridge {
+  join(name: string, seatToken: string): Promise<{ ok: true; seat: { playerId: string; name: string } } | { ok: false; code: NightErrorCode }>;
+  send(seat: GuestSeat, msg: GuestClientMessage): Promise<{ ok: true; data?: unknown } | { ok: false; code: NightErrorCode }>;
+  onView(seat: GuestSeat, cb: (view: NightView) => void): () => void;   // fires at once, then on every change
+  filmsTonight(): Promise<NightFilmView[]>;                              // fit tonight's theme + filters
+  artFor(id: string): Promise<{ body: Buffer; contentType: string } | null>;
+}
+```
+Wired in `guest/night-bridge.ts` (GuestNight, created by app.ts when the guest listener runs; the hub calls
+`hub.onNightChange` after every night push and tries `hub.nightCommand` before the room): each night gets a random
+`nightId` when it opens and its links are revoked when the engine goes idle (the provider returns null then too);
+`join` → `engine.join('guest:' + seatToken, 'guest', name)` (never opens a night: `no_night` when idle); `send` maps the
+player messages to the engine for that seat; `onView` pushes `engine.view(seat)` deduped; `filmsTonight` = the link
+owner's films (the host who made the link: linked account, else guest_user) that fit theme + filters, plus the
+bracket's entries; `artFor` = the artwork proxy with that account. Panel commands (host only, `guest/protocol.ts`
+GuestLinkCommand): `night2.host.guestlink` → `{url, expiresAt}` (only in the reply to the host; errors no_night,
+host_only, not_linked, error = no guest address), `night2.host.guestrevoke`. `night2.host.handover` to a guest is
+refused (guests never host); "Play on the TV" stays with HA users. The panel's Share-link button is the screens' part.
+
 ## Privacy (public repo)
 No household names, IPs, hostnames, real film titles in code, tests, fixtures, docs or screenshots. Fixtures use an
 invented "Demo Library". `tools/privacy-check.sh` (denylist file outside the repo + generic IP/token patterns)

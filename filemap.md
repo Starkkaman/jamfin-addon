@@ -21,7 +21,8 @@ repository.yaml — HA add-on repository manifest
 
 addon/ — the Supervisor add-on (slug jamfin)
   config.yaml — manifest (ingress 8099, panel mdi:filmstrip-box "Jamfin", homeassistant_api, addon_config:rw,
-                options log_level / jellyfin_url? / guest_user?, GHCR image)
+                options log_level / jellyfin_url? / guest_user? / guest_base_url? / guest_trusted_proxy?, GHCR image;
+                ports 8098/tcp "Movie night guest links" (8098:8098, outside ingress))
   build.yaml — base image per arch
   Dockerfile — build context = repo root; stages: build (npm ci + build), deps (server prod deps), runtime (HA base + nodejs)
   run.sh — with-contenv; reads /data/options.json → JAMFIN_* env; starts node server/dist/index.js
@@ -77,7 +78,8 @@ server/ — Node 22 + TS (ws)
   src/store.ts — /data/accounts.json (0600, {haUserId → account}, guest under "@guest") + /data/settings.json
                  (TV choice per user); atomic serialised writes; publicAccount() without token
   src/hub.ts — /api/ws per browser: hello, TV state + TV list (off/on/playing) pushes (throttled ≤ 4/s, deduped), tv.select (per user, broadcast
-               before disk), tv.* → TvControl, night.* → MovieNight, stubs (account.*); night2.* → NightRoom (own view pushed per browser)
+               before disk), tv.* → TvControl, night.* → MovieNight, stubs (account.*); night2.* → NightRoom (own view pushed per browser);
+               hooks onNightChange / nightCommand (guest links, set by app.ts)
   src/night/ — movie night in the add-on (docs/SPEC.md "Movie night (add-on game)"):
     protocol.ts — night2 wire types (NightView, night2.* messages; re-exported by protocol.ts)
     rules.ts — constants (players, timers, picks), revealMs, cleanName, RNG (shuffle, seeded)
@@ -92,6 +94,19 @@ server/ — Node 22 + TS (ws)
   src/protocol.ts — wire types (type-only; the web app imports them)
   src/log.ts — levelled logger (JAMFIN_LOG_LEVEL)
   src/version.ts — version from server/package.json
+  src/guest/ — movie night guest links: a second listener (port 8098) outside ingress (no X-Remote-User trust)
+    bridge.ts — the seam: GuestGameBridge (join / send / onView / filmsTonight / artFor), GuestBridgeProvider,
+                GUEST_MESSAGE_TYPES (player messages guests may send)
+    links.ts — GuestLinks: 256-bit base64url tokens (digest only, in memory), 6 h expiry, revoke, constant-time find
+    limits.ts — RateLimiter (sliding window), clientAddress (X-Forwarded-For only from guest_trusted_proxy), viaHttps
+    server.ts — startGuestServer → GuestService (createGuestLink, revokeGuestLinks, setBridgeProvider): /j/<token>
+                page + seat cookie, /j/<token>/art/<id> (tonight's films only), /j/<token>/ws, /j/assets|fonts,
+                security headers (CSP, no-referrer, frame-ancestors none), join / token / socket / message limits
+    protocol.ts — guest page ⇄ listener wire types (guest.* + the engine's night2 view); GuestLinkCommand /
+                  GuestLinkReply (panel: night2.host.guestlink / guestrevoke)
+    night-bridge.ts — GuestNight: the bridge over the night engine (night ids, guest seats `guest:<key>`, owner's
+                      films that fit + bracket entries, posters via artwork, host-only link commands, no guest hosts,
+                      links revoked when the night ends); hooked into hub.onNightChange / hub.nightCommand by app.ts
   test/ — vitest: helpers.ts (fake stack on spare ports, link()), ingress, user (admin lookup), store (atomicity),
           jellyfin (vs the fake), artwork (cache + proxy), jamfin (discovery + state), hub (hello, push, commands,
           join_url, no token leak, two TVs), ha (client vs the fake HA), accounts (every link flow + result, cancel,
@@ -107,6 +122,10 @@ server/ — Node 22 + TS (ws)
                 filters (ratings, filters, themes), engine (players, away/drop, secrecy property, picks, auto start,
                 votes → results/next/open, tie → coin, host controls, phase events), hub (night2 via the websocket:
                 lobby push, films/themes, secret picks, not_linked, fire_event)
+  test/guest-night.test.ts — GuestNight over the real engine (host-only links, seats, films, handover, revoke)
+  test/guest.test.ts — guest listener: tokens (entropy, expiry, revoke, constant-time path), limits + trusted proxy,
+                       no ingress trust, poster allow-list, headers, seats over ws (reload keeps the seat), no tokens in
+                       logs; guest-fake.ts — FakeBridge (in-memory night, Demo films) also used by test/ui/guest-stack.ts
 
 web/ — Vite + TS, no framework (base './' for ingress)
   index.html — #app host; src/main.ts — entry: theme, routes (registerRoute), websocket, shell, desktop TV rail
@@ -151,7 +170,10 @@ web/ — Vite + TS, no framework (base './' for ingress)
                    playing → tv.select
   src/types.ts — wire types re-exported from server/src/protocol.ts
   public/fonts/ — Jost + IBM Plex Mono woff2 with OFL licence files (bundled, no CDN)
-  vite.config.ts — dev server on 127.0.0.1, proxy /api (+ws) and /art → server
+  vite.config.ts — two entries (index.html, guest.html); dev server on 127.0.0.1, proxy /api (+ws) and /art → server
+  guest.html — movie night guest page (served at /j/<token> by server/src/guest; assets resolve to /j/assets)
+  src/guest/ — main.ts (websocket /j/<token>/ws, state, actions, heartbeat), views.ts (name, lobby + film grid,
+               picks reveal / bracket, match vote, result, champion without Play, over), guest.css (g-* classes)
 
 test/fake-jellyfin/ — fake Jellyfin for dev and tests
   src/library.ts — invented "Demo Library": 43 films (one starts with a digit), 2 shows (seasons, episodes), 3
@@ -190,6 +212,8 @@ test/fake-ha/ — fake Home Assistant for dev and tests
                 service, for UI tests); hook serviceDelay (slow plays)
 
 test/ui/ — Playwright UI tests (run: pw-node --test --test-concurrency=1 test/ui/*.test.mjs)
+  guest-stack.ts — guest listener + fake bridge on JAMFIN_UI_PORT_BASE+98 (control +97) over a built web dir
+  guest.test.mjs — guest page smoke: name → picks → reload keeps the seat → vote → champion (no Play) → over, no CSP errors
   stack.mjs — fake Jellyfin + fake HA + server (dev) + Vite on JAMFIN_UI_PORT_BASE (19000); page(as), link(), command(),
               fakeHa() (test control), authorizeCode(); startStack({env}) e.g. FAKE_HA_BIAS / JAMFIN_GUEST_USER;
               launchBrowser(): Chromium; with JAMFIN_UI_ARTIFACTS=<dir> failed tests leave screenshots + traces

@@ -9,7 +9,7 @@ import { HaError, type HaState } from './ha.js';
 import { featuresOf, tvSummary, type JamfinTv } from './jamfin.js';
 import { log } from './log.js';
 import { MovieNight } from './movienight.js';
-import { NightRoom, type NightAccess } from './night/room.js';
+import { NightRoom, type NightAccess, type NightReply } from './night/room.js';
 import type { HelloUser, ServerMessage } from './protocol.js';
 import type { AccountContext, AccountReply } from './accounts.js';
 import type { Store } from './store.js';
@@ -197,8 +197,14 @@ export class Hub {
     if (b.ws.readyState === b.ws.OPEN) b.ws.send(raw);
   }
 
+  /** Called after every night2 change (the guest links: guest/night-bridge.ts). */
+  onNightChange: (() => void) | null = null;
+  /** Extra night2.* commands tried before the room (guest links); null = not handled. */
+  nightCommand: ((viewer: { id: string; name: string }, msg: Record<string, unknown>) => Promise<NightReply | null>) | null = null;
+
   private pushNightAll() {
     for (const b of this.browsers) if (b.ready) this.pushNight(b);
+    this.onNightChange?.();
   }
 
   /** HA states changed: push each browser's TV if its state differs from what it last got (≤ 4/s). */
@@ -241,7 +247,9 @@ export class Hub {
     }
     if (msg.type.startsWith('night2.')) {
       log.debug(`${msg.type} by ${b.user.id}`);
-      return this.reply(b, id, await this.nightRoom.command({ id: b.user.id, name: b.name }, msg));
+      const viewer = { id: b.user.id, name: b.name };
+      const extra = this.nightCommand ? await this.nightCommand(viewer, msg) : null;
+      return this.reply(b, id, extra ?? (await this.nightRoom.command(viewer, msg)));
     }
     try {
       switch (msg.type) {

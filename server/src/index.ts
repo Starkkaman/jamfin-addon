@@ -23,6 +23,16 @@ const app = await startApp({
   ...(process.env.JAMFIN_DEV_USER ? { devUser: process.env.JAMFIN_DEV_USER } : {}),
   ...(process.env.JAMFIN_JELLYFIN_URL ? { jellyfinUrl: process.env.JAMFIN_JELLYFIN_URL } : {}),
   ...(process.env.JAMFIN_GUEST_USER ? { guestUser: process.env.JAMFIN_GUEST_USER } : {}),
+  // Movie night guest links: a second listener outside ingress (JAMFIN_GUEST_PORT, set by run.sh; unset = none).
+  ...(process.env.JAMFIN_GUEST_PORT
+    ? {
+        guest: {
+          port: Number(process.env.JAMFIN_GUEST_PORT),
+          baseUrl: process.env.JAMFIN_GUEST_BASE_URL ?? '',
+          ...(process.env.JAMFIN_GUEST_TRUSTED_PROXY ? { trustedProxy: process.env.JAMFIN_GUEST_TRUSTED_PROXY } : {}),
+        },
+      }
+    : {}),
 });
 
 const stop = () => {

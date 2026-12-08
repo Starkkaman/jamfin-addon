@@ -8,9 +8,11 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { Accounts, type AccountTimings } from './accounts.js';
-import { Artwork, parseArtRequest, type ArtworkOptions } from './artwork.js';
+import { Artwork, bucketWidth, parseArtRequest, type ArtworkOptions } from './artwork.js';
 import { HaClient, type HaEvent, type HaState } from './ha.js';
 import { Hub } from './hub.js';
+import { GuestNight } from './guest/night-bridge.js';
+import { startGuestServer, type GuestService } from './guest/server.js';
 import { requestAllowed, routePath, upgradeRoute } from './ingress.js';
 import { discoverTvs, entityIdsOf, serverUrlOf, type JamfinTv } from './jamfin.js';
 import { Jellyfin, JellyfinError } from './jellyfin.js';
@@ -48,6 +50,8 @@ export interface AppOptions {
   haCommandTimeoutMs?: number;
   /** Timeout for play / movie night starts (default PLAY_TIMEOUT_MS). */
   playTimeoutMs?: number;
+  /** Movie night guest listener (its own port, outside ingress; see guest/server.ts). Absent = no guest listener. */
+  guest?: { port: number; baseUrl: string; trustedProxy?: string };
 }
 
 /** jamfin-ha may power the TV on (≤ ~20 s), launch Jamfin and wait ≤ 15 s for it, then retry once: a play or a
@@ -72,6 +76,8 @@ export interface App {
   library: Library;
   /** `jamfin_event` events (and link_account results) from HA, for the account and TV modules. */
   jamfinEvents: EventEmitter;
+  /** Movie night guest links (null without a guest listener). The hub wires it: setBridgeProvider + createGuestLink. */
+  guests: GuestService | null;
   tvs(): JamfinTv[];
   close(): Promise<void>;
 }
@@ -323,6 +329,24 @@ export async function startApp(opts: AppOptions): Promise<App> {
   await new Promise<void>((resolve) => server.listen(opts.port, opts.host ?? '0.0.0.0', resolve));
   const port = (server.address() as AddressInfo).port;
   log.info(`Jamfin ${VERSION} listening on :${port}${ingress.dev ? ' (dev: all clients allowed)' : ''}`);
+  const guests = opts.guest
+    ? await startGuestServer({ ...opts.guest, webDir: opts.webDir, ...(opts.host ? { host: opts.host } : {}) })
+    : null;
+  if (guests) {
+    const guestNight = new GuestNight({
+      engine: hub.nightRoom.engine,
+      guests,
+      access: (haUserId, deviceName) => library.context({ haUserId, deviceName }),
+      art: async (haUserId, deviceName, itemId) => {
+        const cred = store.token(haUserId);
+        if (!cred) return null;
+        const img = await artwork.get({ itemId, type: 'Primary', width: bucketWidth(360), tag: '' }, { token: cred.token, haUserId, deviceName });
+        return { body: img.body, contentType: img.contentType };
+      },
+    });
+    hub.onNightChange = () => guestNight.changed();
+    hub.nightCommand = (viewer, msg) => guestNight.command(viewer, msg);
+  }
 
   // Connect in the background; HA may not be reachable yet.
   void ha.connectWithRetry().catch((err: Error) => log.error(`giving up on HA: ${err.message}`));
@@ -338,6 +362,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     accounts,
     library,
     jamfinEvents,
+    guests,
     tvs: () => tvs,
     close: async () => {
       if (registryTimer) clearTimeout(registryTimer);
@@ -345,6 +370,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       hub.close();
       ha.close();
       wss.close();
+      await guests?.close();
       await new Promise<void>((resolve) => {
         server.closeAllConnections();
         server.close(() => resolve());

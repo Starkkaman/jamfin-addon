@@ -27,6 +27,10 @@ a remote and run Jamfin's movie night.
 - **Jellyfin server URL** (optional): only needed when the integration doesn't report the server (Jamfin protocol
   before 1.4), or to override it, for example `http://<server address>:8096`.
 - **Guest Jellyfin user** (optional): the Jellyfin user whose library people see before they link their own account.
+- **Movie night guest address** (optional): the public https address your reverse proxy serves the add-on's guest
+  port on, for example `https://night.example.com`. Empty = no guest links.
+- **Guest proxy address** (optional): the address your reverse proxy connects from; only then does the add-on take
+  the guest's own address from `X-Forwarded-For` (for the join limits).
 
 ## Linking your account
 
@@ -99,6 +103,22 @@ Jamfin's movie night lets the household pick a film together, tournament style.
 - **Join:** everyone else opens **Movie night** in their own panel and taps **Join**: Jamfin's join page opens in a
   new tab with their Home Assistant name and a colour. Visitors without Home Assistant scan the QR code on the TV.
 - During a match each side has a **Trailer** button that plays that trailer on the TV.
+
+### Movie night guests (no Home Assistant account)
+
+The host can make a **one-night guest link** for people without Home Assistant. It works only for that night: it
+stops when the night ends, when the host takes it back, or after 6 hours at most, and it shows only the films that
+fit tonight's theme and filters (no library, no Home Assistant, no Jellyfin). Guests type a name, pick, vote and see
+the champion; they can't play anything on the TV.
+
+Set-up (once):
+1. The add-on listens for guests on port **8098** (Network section; you can change the host port or turn it off).
+2. On your reverse proxy, give it a public https address and forward **only paths under `/j/`** to that port, with
+   websockets on. Add `X-Forwarded-For` and `X-Forwarded-Proto`.
+3. Put that address in **Movie night guest address**, and the proxy's address in **Guest proxy address**. Restart.
+
+Links hold a long random secret. Anyone with the link can join until it ends, so share it only with your guests.
+Joins are rate-limited, and a guest's browser keeps its seat on reload.
 
 ## Troubleshooting
 
