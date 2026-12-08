@@ -169,6 +169,12 @@ describe('night engine: the game', () => {
     expect(e.phase()).toBe('match');
   });
 
+  it('auto start needs only one present player with all picks (Jamfin v3 allPicked)', () => {
+    lobby(1);
+    pickAll(1);
+    expect(e.view(seat(1)).phase).toBe('bracket');
+  });
+
   it('auto start waits for away players to be ignored, not for them to pick', () => {
     lobby(3);
     e.pick(seat(3), film(99));

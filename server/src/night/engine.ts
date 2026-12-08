@@ -551,10 +551,10 @@ export class NightEngine {
     return n.stage === 'lobby' && this.entries(n).length >= 2;
   }
 
-  /** Everyone present (at least two players) has all their picks. */
+  /** Everyone present (at least one player, as Jamfin v3) has all their picks. */
   private allPicked(n: Night) {
     const here = n.players.filter((p) => !n.away.has(p.id));
-    return this.canStart(n) && here.length >= 2 && here.every((p) => (n.picks.get(p.id)?.length ?? 0) >= n.picksEach);
+    return this.canStart(n) && here.length >= 1 && here.every((p) => (n.picks.get(p.id)?.length ?? 0) >= n.picksEach);
   }
 
   private startNow(n: Night): NightResult {
