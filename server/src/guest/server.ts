@@ -42,17 +42,43 @@ export interface GuestLimits {
   artPerMinute: number;
 }
 
+// Guests at a movie night sit in one room on the same Wi-Fi: through the public proxy they all share ONE client
+// address. Per-address limits are sized for a full room (12 players, reloads, everyone browsing posters), not for one
+// person: at 600 posters a minute per address, six guests scrolling the grid ran the limit dry and every poster after
+// that failed (0.2.1).
 export const DEFAULT_LIMITS: GuestLimits = {
-  joinsPerIp: 8,
+  joinsPerIp: 24,
   joinsPerLink: 30,
   joinWindowMs: 10 * 60_000,
   badTokensPerIp: 20,
   badTokenWindowMs: 10 * 60_000,
-  socketsPerIp: 6,
+  socketsPerIp: 24,
   socketsPerLink: 40,
   messagesPerSecond: 10,
-  artPerMinute: 600,
+  artPerMinute: 3000,
 };
+
+/** Guest film pages: at most this many per guest.films (no limit = the whole list, older pages). */
+export const FILMS_PAGE_MAX = 100;
+/** Poster widths a guest page may ask for (?w=); anything else snaps to the nearest one. */
+export const GUEST_ART_WIDTHS = [160, 240, 360, 600] as const;
+export const GUEST_ART_DEFAULT = 360;
+
+/** The ?w= of a guest poster request → one of GUEST_ART_WIDTHS (default 360, the size before 0.2.1). */
+export function guestArtWidth(raw: string | null): number {
+  const w = Number(raw);
+  if (!raw || !Number.isFinite(w) || w <= 0) return GUEST_ART_DEFAULT;
+  return GUEST_ART_WIDTHS.find((x) => x >= w) ?? GUEST_ART_WIDTHS[GUEST_ART_WIDTHS.length - 1]!;
+}
+
+/** One page of tonight's films for guest.films: title search, start, limit (≤ FILMS_PAGE_MAX; none = all). */
+export function filmsPage(all: NightFilmView[], m: Record<string, unknown>): { films: NightFilmView[]; start: number; total: number } {
+  const q = (typeof m.query === 'string' ? m.query : '').trim().toLowerCase().slice(0, 100);
+  const list = q ? all.filter((f) => f.title.toLowerCase().includes(q)) : all;
+  const start = Number.isInteger(m.start) && (m.start as number) >= 0 ? (m.start as number) : 0;
+  const limit = Number.isInteger(m.limit) && (m.limit as number) > 0 ? Math.min(m.limit as number, FILMS_PAGE_MAX) : list.length;
+  return { films: list.slice(start, start + limit), start, total: list.length };
+}
 
 export interface GuestServerOptions {
   port: number;
@@ -144,7 +170,8 @@ function filmOut(f: NightFilmView): NightFilmView {
     officialRating: typeof f.officialRating === 'string' ? f.officialRating : null,
     communityScore: typeof f.communityScore === 'number' ? f.communityScore : null,
     genres: Array.isArray(f.genres) ? f.genres.filter((g) => typeof g === 'string').slice(0, 8) : [],
-    overview: typeof f.overview === 'string' ? f.overview.slice(0, 1200) : null,
+    // The guest grid never shows the overview: it was ~70 % of a film page's bytes.
+    overview: null,
   };
 }
 
@@ -274,12 +301,12 @@ export async function startGuestServer(opts: GuestServerOptions): Promise<GuestS
     res.writeHead(200, headers(req, extra)).end(body);
   };
 
-  const serveArt = async (req: http.IncomingMessage, res: http.ServerResponse, bridge: GuestGameBridge, id: string, ip: string) => {
+  const serveArt = async (req: http.IncomingMessage, res: http.ServerResponse, bridge: GuestGameBridge, id: string, ip: string, width: number) => {
     if (!FILM_ID.test(id)) return text(req, res, 404, 'not found');
     if (!art.hit(ip)) return text(req, res, 429, 'too many requests');
     const films = await bridge.filmsTonight();
     if (!films.some((f) => f.id === id)) return text(req, res, 404, 'not found');
-    const img = await bridge.artFor(id).catch(() => null);
+    const img = await bridge.artFor(id, width).catch(() => null);
     if (!img || !/^image\/[a-z0-9.+-]+$/i.test(img.contentType)) return text(req, res, 404, 'not found');
     res
       .writeHead(200, headers(req, { 'content-type': img.contentType, 'cache-control': 'private, max-age=3600', 'content-length': img.body.length }))
@@ -289,8 +316,11 @@ export async function startGuestServer(opts: GuestServerOptions): Promise<GuestS
   const handle = async (req: http.IncomingMessage, res: http.ServerResponse) => {
     if (req.method !== 'GET') return text(req, res, 405, 'method not allowed');
     let pathname: string;
+    let width = GUEST_ART_DEFAULT;
     try {
-      pathname = new URL(req.url ?? '/', 'http://guest').pathname;
+      const u = new URL(req.url ?? '/', 'http://guest');
+      pathname = u.pathname;
+      width = guestArtWidth(u.searchParams.get('w'));
     } catch {
       return text(req, res, 400, 'bad request');
     }
@@ -305,7 +335,7 @@ export async function startGuestServer(opts: GuestServerOptions): Promise<GuestS
     if (r === 'unknown' || r === 'ended') return over(req, res, r === 'ended' ? 410 : 404);
     if (m[2] === '/') return res.writeHead(308, headers(req, { location: `/j/${token}`, 'cache-control': 'no-store' })).end();
     if (m[2] === '/ws') return text(req, res, 426, 'websocket only');
-    if (m[3] !== undefined) return serveArt(req, res, r.bridge, m[3], ip);
+    if (m[3] !== undefined) return serveArt(req, res, r.bridge, m[3], ip, width);
     return servePage(req, res, r.link, token);
   };
 
@@ -393,8 +423,10 @@ export async function startGuestServer(opts: GuestServerOptions): Promise<GuestS
     }
     if (!c.seat) return reply(c, id, { ok: false, code: 'not_joined' });
     if (type === 'guest.films') {
-      const films = (await bridge.filmsTonight()).map(filmOut);
-      return reply(c, id, { ok: true, data: { films, start: 0, total: films.length } });
+      // A page (the guest grid asks 60 at a time as it scrolls; search on the title), not the whole list: tonight can be
+      // ~900 films, 640 KB in one frame before 0.2.1.
+      const page = filmsPage(await bridge.filmsTonight(), m);
+      return reply(c, id, { ok: true, data: { ...page, films: page.films.map(filmOut) } });
     }
     if (!(GUEST_MESSAGE_TYPES as readonly string[]).includes(String(type))) {
       return reply(c, id, { ok: false, code: String(type).startsWith('night2.host.') ? 'host_only' : 'bad_request' });

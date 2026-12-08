@@ -11,7 +11,7 @@ export type GuestPageMessage =
   /** Take a seat with this name (1–20 characters). */
   | { type: 'guest.join'; id?: number | string; name: string }
   /** Tonight's films (only those that fit the theme + filters), as NightFilmsReply. */
-  | { type: 'guest.films'; id?: number | string }
+  | { type: 'guest.films'; query?: string; start?: number; limit?: number; id?: number | string }
   | (GuestClientMessage & { id?: number | string });
 
 export type GuestServerMessage =

@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { buildDemoLibrary, SERVER_ID, SERVER_NAME, TICKS_PER_SECOND, type DemoItem, type DemoLibrary, type DemoUser } from './library.js';
-import { colourOf, makePng, makeTrailer } from './media.js';
+import { colourOf, makePng, makeTrailer, padPng } from './media.js';
 
 export interface FakeJellyfinOptions {
   port?: number;
@@ -15,6 +15,15 @@ export interface FakeJellyfinOptions {
   quickConnect?: boolean;
   /** Delay every response (ms), for timeout tests. */
   delayMs?: number;
+  /** Scale tests: extra generated films (DemoLibraryOptions.extraFilms). */
+  extraFilms?: number;
+  /** Scale tests: images sized like real JPEG posters (about 0.2 byte per pixel, a 1000 × 1500 original, smaller
+   *  when the request asks for fillWidth / maxWidth) instead of tiny solid PNGs. */
+  realImages?: boolean;
+  /** Scale tests: time to answer each image request (a small server resizing posters). */
+  imageMs?: number;
+  /** Scale tests: time per 100 items in an /Items answer (a small server reading many films with their fields). */
+  itemsMsPer100?: number;
 }
 
 export interface RecordedRequest {
@@ -82,7 +91,7 @@ export function parseAuth(header: string | undefined): Record<string, string> {
 const ticks = (s: number) => Math.round(s * TICKS_PER_SECOND);
 
 export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise<FakeJellyfin> {
-  const lib = buildDemoLibrary();
+  const lib = buildDemoLibrary({ extraFilms: opts.extraFilms ?? 0 });
   const allUsers = [...lib.users, lib.guest];
   const tokens = new Map<string, string>(); // token → userId
   const tokenDevice = new Map<string, string>(); // token → DeviceId it was issued to
@@ -376,6 +385,16 @@ export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise
       const it = lib.items.get(m[1]!) ?? lib.people.find((x) => x.Id === m![1]);
       if (!it) return sendJson(res, 404, undefined);
       imageRequests.push(`${m[1]}/${m[2]}`);
+      if (opts.imageMs) await new Promise((r) => setTimeout(r, opts.imageMs));
+      if (opts.realImages) {
+        const [ow, oh] = m[2] === 'Primary' ? [1000, 1500] : [1920, 1080];
+        const want = Number(q.get('fillWidth') ?? q.get('maxWidth') ?? q.get('width') ?? 0) || ow;
+        const w = Math.min(ow, Math.max(8, want));
+        const h = Math.round((w * oh) / ow);
+        const png = padPng(makePng(w, h, colourOf(`${it.Id}:${m[2]}`)), Math.round(w * h * 0.2));
+        res.writeHead(200, { 'content-type': 'image/png', 'content-length': png.length }).end(png);
+        return;
+      }
       const w = Math.min(400, Math.max(8, Number(q.get('fillWidth') ?? q.get('maxWidth') ?? 200) || 200));
       const h = m[2] === 'Primary' ? Math.round(w * 1.5) : Math.round(w * 0.5625);
       const png = makePng(w, h, colourOf(`${it.Id}:${m[2]}`));
@@ -412,7 +431,11 @@ export async function startFakeJellyfin(opts: FakeJellyfinOptions = {}): Promise
     const u = needUser();
     if (!u) return;
     if (p === '/UserViews' || /^\/Users\/[0-9a-f]{32}\/Views$/.test(p)) return sendJson(res, 200, { Items: lib.views.map((v) => dto(v, u.Id)), TotalRecordCount: lib.views.length });
-    if (p === '/Items') return sendJson(res, 200, page(queryItems(q, u.Id), q, u.Id));
+    if (p === '/Items') {
+      const body = page(queryItems(q, u.Id), q, u.Id);
+      if (opts.itemsMsPer100) await new Promise((r) => setTimeout(r, (opts.itemsMsPer100! * body.Items.length) / 100));
+      return sendJson(res, 200, body);
+    }
     if (p === '/Items/Latest' || /^\/Users\/[0-9a-f]{32}\/Items\/Latest$/.test(p)) {
       // Newest films and series under a library (episodes are grouped into their series, as Jellyfin does).
       const parentId = get(q, 'parentId');

@@ -52,7 +52,7 @@ export interface GuestGameBridge {
   /** The films that fit tonight's theme + filters (the only films a guest may see, pick or fetch a poster of). */
   filmsTonight(): Promise<NightFilmView[]>;
   /** The poster of one of tonight's films (the listener checks the id against filmsTonight() first); null = none. */
-  artFor(id: string): Promise<GuestArt | null>;
+  artFor(id: string, width?: number): Promise<GuestArt | null>;
 }
 
 /** Night id → its bridge while that night runs (null = no such night or it has ended: its links stop working). */

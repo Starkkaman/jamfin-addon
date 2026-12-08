@@ -16,15 +16,26 @@ export interface GuestState {
   view: NightView | null;
   /** performance.now() when the view arrived (countdowns run locally from there). */
   viewAt: number;
+  /** Tonight's films loaded so far (pages of guest.films, in order) and how many there are in all. */
   films: NightFilmView[];
+  total: number;
+  filmsLoading: boolean;
+  /** Picks / take-backs sent but not answered yet: shown at once. */
+  pending: Map<string, { film: NightFilmView; on: boolean }>;
   error: string;
   query: string;
-  art(id: string): string;
+  art(id: string, w?: number): string;
 }
 
 let screen = '';
 let body: HTMLElement | null = null;
 let parts: Record<string, HTMLElement> = {};
+/** The lobby grid's cards by film id: made once, then only their state changes (a view used to rebuild all of them,
+ *  every poster with it). */
+let cards = new Map<string, HTMLButtonElement>();
+let gridKey: unknown[] = [];
+let more: IntersectionObserver | null = null;
+const GRID_ART_W = 240;
 
 const meta = (f: NightFilmView) => [f.year, f.runtimeMin ? `${f.runtimeMin} min` : null, f.officialRating].filter(Boolean).join(' · ');
 
@@ -89,14 +100,51 @@ function lobbySkeleton(act: GuestActions): HTMLElement {
   err.setAttribute('role', 'alert');
   const grid = el('div', 'g-grid');
   artFallback(grid);
-  b.append(headEl, notice, tray, err, el('h3', 'kick', 'Tonight’s films'), sbox, grid, sum, who);
-  parts = { head: headEl, notice, tray, sum, who, grid, err };
+  // Near the end of the loaded films: ask for the next page.
+  const end = el('div', 'g-end');
+  end.setAttribute('aria-hidden', 'true');
+  more?.disconnect();
+  more = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && act.more(), { rootMargin: '1200px 0px' });
+  more.observe(end);
+  cards = new Map();
+  gridKey = [];
+  b.append(headEl, notice, tray, err, el('h3', 'kick', 'Tonight’s films'), sbox, grid, end, sum, who);
+  parts = { head: headEl, notice, tray, sum, who, grid, err, end };
   return b;
+}
+
+function filmCard(f: NightFilmView, st: GuestState, act: GuestActions): HTMLButtonElement {
+  let card = cards.get(f.id);
+  if (card) return card;
+  card = el('button', 'g-film');
+  card.type = 'button';
+  card.dataset.film = f.id;
+  const art = el('span', 'art p23', `<span class="noart mn-tint t${tintOf(f.id)}" aria-hidden="true">${esc(f.title)}</span><img src="${esc(st.art(f.id, GRID_ART_W))}" alt="" loading="lazy" decoding="async" data-art>`);
+  card.append(art, el('span', 'ct', esc(f.title)), el('span', 'cm', esc(meta(f))));
+  const c = card;
+  c.addEventListener('click', () => void act.pick(f, c.getAttribute('aria-pressed') === 'true'));
+  cards.set(f.id, card);
+  return card;
+}
+
+/** A card's picked / disabled state (touches the DOM only when it changed). */
+function setCard(card: HTMLButtonElement, title: string, picked: boolean, off: boolean) {
+  if (card.getAttribute('aria-pressed') !== String(picked)) {
+    card.setAttribute('aria-pressed', String(picked));
+    card.setAttribute('aria-label', picked ? `Picked: ${title}. Tap to take it back` : `Pick ${title}`);
+    const art = card.querySelector('.art')!;
+    if (picked) art.append(el('span', 'tick', '✓'));
+    else art.querySelector('.tick')?.remove();
+  } else if (!card.hasAttribute('aria-label')) {
+    card.setAttribute('aria-label', `Pick ${title}`);
+  }
+  if (card.disabled !== off) card.disabled = off;
 }
 
 function fillLobby(st: GuestState, act: GuestActions) {
   const v = st.view!;
-  const mine = v.me?.picks ?? [];
+  let mine = v.me?.picks ?? [];
+  for (const [id, p] of st.pending) mine = p.on ? (mine.some((f) => f.id === id) ? mine : [...mine, p.film]) : mine.filter((f) => f.id !== id);
   const left = Math.max(0, v.picksEach - mine.length);
   patch(parts.head!, head(v, left ? `Pick ${left} more film${left === 1 ? '' : 's'}` : 'Your picks are in', left ? `${mine.length} of ${v.picksEach} picked. Your picks stay secret until the reveal.` : 'Waiting for the others and the host to start.'));
   parts.head!.classList.toggle('done', !left);
@@ -115,26 +163,25 @@ function fillLobby(st: GuestState, act: GuestActions) {
   parts.err!.textContent = st.error;
   patch(parts.sum!, `<span class="kick">TONIGHT</span><span class="v">${esc(settingsSummary(v))}</span>`);
   patch(parts.who!, `<span class="kick">PLAYERS · ${v.players.length} OF ${v.maxPlayers}</span>${v.players.map((p) => playerRow(p, v)).join('')}`);
+  // The search narrows what's loaded at once; the server's answer for it follows (main.ts).
   const q = st.query.trim().toLowerCase();
   const films = q ? st.films.filter((f) => f.title.toLowerCase().includes(q)) : st.films;
-  parts.grid!.replaceChildren(
-    ...(films.length
-      ? films.map((f) => {
-          const picked = mine.some((p) => p.id === f.id);
-          const card = el('button', 'g-film');
-          card.type = 'button';
-          card.setAttribute('aria-pressed', String(picked));
-          card.setAttribute('aria-label', picked ? `Picked: ${f.title}. Tap to take it back` : `Pick ${f.title}`);
-          card.disabled = !picked && left === 0;
-          card.dataset.film = f.id;
-          const art = el('span', 'art p23', `<span class="noart mn-tint t${tintOf(f.id)}" aria-hidden="true">${esc(f.title)}</span><img src="${esc(st.art(f.id))}" alt="" loading="lazy" decoding="async" data-art>`);
-          if (picked) art.append(el('span', 'tick', '✓'));
-          card.append(art, el('span', 'ct', esc(f.title)), el('span', 'cm', esc(meta(f))));
-          card.addEventListener('click', () => void act.pick(f, picked));
-          return card;
-        })
-      : [el('p', 'g-p', st.films.length ? 'No film matches.' : 'Loading tonight’s films…')]),
-  );
+  const empty = films.length ? '' : !st.filmsLoading && (st.films.length || q) ? 'No film matches.' : 'Loading tonight’s films…';
+  const key = [st.films, q, empty];
+  if (key.some((k, i) => k !== gridKey[i])) {
+    gridKey = key;
+    parts.grid!.replaceChildren(...(films.length ? films.map((f) => filmCard(f, st, act)) : [el('p', 'g-p', empty)]));
+    // Observe again: a page that still leaves the end in reach asks for the next one.
+    if (more && parts.end) {
+      more.unobserve(parts.end);
+      more.observe(parts.end);
+    }
+  }
+  const ids = new Set(mine.map((p) => p.id));
+  for (const f of films) {
+    const picked = ids.has(f.id);
+    setCard(cards.get(f.id)!, f.title, picked, !picked && left === 0);
+  }
 }
 
 /** The panel's game screen for this phase (kept across views so animations and the reveal run once). */

@@ -31,23 +31,69 @@ export function browserScreen(): Screen {
   let fitSig = '';
   let seq = 0;
 
-  const picked = () => new Set((nv?.me?.picks ?? []).map((p) => p.id));
-  const full = () => (nv?.me?.picks.length ?? 0) >= (nv?.picksEach ?? 0);
+  /** Picks / take-backs sent but not answered yet (shown at once; the view or an error settles them). */
+  const pending = new Map<string, { on: boolean; n: number }>();
+  let pendingSeq = 0;
+  const myPicks = (): NightFilmView[] => {
+    let mine = nv?.me?.picks ?? [];
+    for (const [id, p] of pending) {
+      const f = films.find((x) => x.id === id) ?? mine.find((x) => x.id === id);
+      mine = p.on ? (mine.some((x) => x.id === id) || !f ? mine : [...mine, f]) : mine.filter((x) => x.id !== id);
+    }
+    return mine;
+  };
+  const picked = () => new Set(myPicks().map((p) => p.id));
+  const full = () => myPicks().length >= (nv?.picksEach ?? 0);
+  /** Cards by film id: made once, then only their state changes (a view used to rebuild the grid, posters too). */
+  const cards = new Map<string, HTMLElement>();
+  let gridKey: unknown[] = [];
 
   const card = (f: NightFilmView, on: boolean, off: boolean) => `<div class="mn-film${on ? ' picked' : ''}" data-film="${esc(f.id)}">
       <span class="art p23">${art(f, 240)}</span><span class="ct">${esc(f.title)}</span><span class="cm">${esc([f.year ?? '', minutes(f.runtimeMin)].filter(Boolean).join(' · '))}</span>
       <button type="button" class="mn-pick" data-pickfilm="${esc(f.id)}" aria-pressed="${on}" ${off ? 'disabled' : ''} aria-label="${on ? `Picked: ${esc(f.title)}. Tap to take it out` : `Pick ${esc(f.title)}`}">${on ? 'Picked' : 'Pick'}</button></div>`;
 
+  const cardOf = (f: NightFilmView) => {
+    let c = cards.get(f.id);
+    if (!c) {
+      const t = document.createElement('template');
+      t.innerHTML = card(f, false, false).trim();
+      c = t.content.firstElementChild as HTMLElement;
+      cards.set(f.id, c);
+    }
+    return c;
+  };
+  const setCard = (c: HTMLElement, f: NightFilmView, on: boolean, off: boolean) => {
+    const b = c.querySelector<HTMLButtonElement>('[data-pickfilm]')!;
+    if (b.getAttribute('aria-pressed') !== String(on)) {
+      c.classList.toggle('picked', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.setAttribute('aria-label', on ? `Picked: ${f.title}. Tap to take it out` : `Pick ${f.title}`);
+      b.textContent = on ? 'Picked' : 'Pick';
+    }
+    if (b.disabled !== off) b.disabled = off;
+  };
+
   const renderGrid = () => {
     const p = picked();
     const isFull = full();
-    patch($('grid'), films.length ? films.map((f) => card(f, p.has(f.id), !p.has(f.id) && isFull)).join('') : `<p class="dim" style="grid-column:1/-1">${query ? 'No film that fits tonight matches that.' : 'Loading tonight’s films…'}</p>`);
+    const grid = $('grid') as HTMLElement & { _h?: string };
+    const key = [films, query];
+    if (key.some((k, i) => k !== gridKey[i])) {
+      gridKey = key;
+      if (films.length) {
+        grid._h = undefined;
+        grid.replaceChildren(...films.map(cardOf));
+      } else {
+        patch(grid, `<p class="dim" style="grid-column:1/-1">${query ? 'No film that fits tonight matches that.' : 'Loading tonight’s films…'}</p>`);
+      }
+    }
+    for (const f of films) setCard(cards.get(f.id)!, f, p.has(f.id), !p.has(f.id) && isFull);
     patch($('more'), films.length < total ? `<button type="button" class="btn" data-act="more" style="width:100%">Show more films</button>` : '');
   };
 
   const renderTray = () => {
     if (!nv?.me) return;
-    const picks = nv.me.picks;
+    const picks = myPicks();
     const left = Math.max(0, nv.picksEach - picks.length);
     patch($('tray'), `<div class="mn-tray-h"><span class="kick">YOUR PICKS · ${picks.length} OF ${nv.picksEach}</span><a class="btn ${left ? '' : 'gold'}" href="${href('night')}" data-testid="night-done">${left ? 'Back to the lobby' : 'Done'}</a></div>
       <div class="mn-chips">${picks.map((f) => `<button type="button" class="mn-chip" data-unpick="${esc(f.id)}" aria-label="Take out ${esc(f.title)}"><span>${esc(f.title)}</span><b aria-hidden="true">×</b></button>`).join('')}${left ? `<span class="mn-chip empty">${left === 1 ? 'Pick 1 more' : `Pick ${left} more`}</span>` : ''}</div>`);
@@ -91,13 +137,16 @@ export function browserScreen(): Screen {
     if (!pick && !un) return;
     const id = (pick?.dataset.pickfilm ?? un?.dataset.unpick)!;
     const take = !!un || pick?.getAttribute('aria-pressed') === 'true';
-    const b = (pick ?? un)!;
-    b.disabled = true;
+    // Picked / taken out at once; the server's view follows (or an error puts it back).
+    const n = ++pendingSeq;
+    pending.set(id, { on: !take, n });
+    renderGrid();
+    renderTray();
     const err = await nightSend({ type: take ? 'night2.unpick' : 'night2.pick', filmId: id });
-    if (err) {
-      b.disabled = false;
-      quiet(msg, err);
-    }
+    if (pending.get(id)?.n === n) pending.delete(id);
+    renderGrid();
+    renderTray();
+    if (err) quiet(msg, err);
   });
 
   return {

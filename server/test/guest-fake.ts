@@ -43,6 +43,7 @@ export class FakeBridge implements GuestGameBridge {
   joins = 0;
   sent: { seat: GuestSeat; msg: GuestClientMessage }[] = [];
   artRequests: string[] = [];
+  artWidths: (number | undefined)[] = [];
   /** The matchup on screen: [a, b] film ids. */
   pair: [string, string] = ['demo-lantern', 'demo-glass'];
   winner: string | null = null;
@@ -112,8 +113,9 @@ export class FakeBridge implements GuestGameBridge {
     return DEMO_FILMS;
   }
 
-  async artFor(id: string): Promise<GuestArt | null> {
+  async artFor(id: string, width?: number): Promise<GuestArt | null> {
     this.artRequests.push(id);
+    this.artWidths.push(width);
     return { body: PNG, contentType: 'image/png' };
   }
 

@@ -147,19 +147,21 @@ only `/j/` to it (plain HTTP + websockets, adding X-Forwarded-For / X-Forwarded-
 - Routes (GET only; everything else 404/405): `/j/<token>` guest page (web/guest.html; sets the seat cookie
   `jamfin_seat` = 32 random bytes, `Path=/j/<token>; HttpOnly; SameSite=Strict`, `Secure` when X-Forwarded-Proto is
   https or, without that header, the base URL is https); `/j/<token>/` → 308; `/j/<token>/art/<id>` posters of
-  tonight's films only (id checked against `filmsTonight()`, bridge `artFor`, no Jellyfin URL or token anywhere);
+  tonight's films only (id checked against `filmsTonight()`, bridge `artFor`, no Jellyfin URL or token anywhere;
+  `?w=` 160 / 240 / 360 / 600, default 360: the grid asks 240);
   `/j/<token>/ws` websocket (Origin must be the base origin or the request's host); `/j/assets/*`, `/j/fonts/*`.
   Unknown / expired token: 404 ("over" page), night ended: 410.
 - Headers on every response: CSP `default-src 'self'` (script/style/img/font 'self', connect 'self' + the base
   origin's ws(s), `base-uri 'none'`, `form-action 'none'`, `frame-ancestors 'none'`), `Referrer-Policy: no-referrer`,
   nosniff, `X-Frame-Options: DENY`, COOP/CORP same-origin, Permissions-Policy, HSTS when https.
-- Limits (`limits.ts`, defaults in `DEFAULT_LIMITS`): joins 8 per address and 30 per link per 10 min; 20 unknown tokens
-  per address per 10 min (then 429 for everything from it); 6 sockets per address, 40 per link; 10 messages/s per
-  socket; 600 posters/min per address; max players and joins per night come from the engine.
+- Limits (`limits.ts`, defaults in `DEFAULT_LIMITS`): joins 24 per address and 30 per link per 10 min; 20 unknown
+  tokens per address per 10 min (then 429 for everything from it); 24 sockets per address, 40 per link; 10 messages/s
+  per socket; 3000 posters/min per address; max players and joins per night come from the engine. Guests in one room
+  share one address (home Wi-Fi behind the proxy), so per-address limits are sized for a full room.
 - Wire (`guest/protocol.ts`): server → `guest.hello {name|null}` (name = this device already has a seat: a reload
   rejoins it), `guest.joined {name}`, `night2 {view}` (the engine's own NightView), `result`, `guest.ended`. Page →
-  `guest.join {name}` (1–20 chars, control characters out; needs the seat cookie, else `cookies`), `guest.films` →
-  `{films, start, total}`, and the player messages `night2.leave|rename|view|heartbeat|pick|unpick|vote|react`
+  `guest.join {name}` (1–20 chars, control characters out; needs the seat cookie, else `cookies`), `guest.films
+  {query?, start?, limit ≤ 100}` → `{films, start, total}` (title search; no limit = all; films without overview), and the player messages `night2.leave|rename|view|heartbeat|pick|unpick|vote|react`
   (validated; `night2.host.*` → `host_only`, anything else → `bad_request`; picks outside tonight → `unfit`).
 - Page (`web/guest.html`, `web/src/guest/`; same tokens + fonts as the panel, no inline styles): name → lobby (players
   with pick counts, secret picks tray, tonight's film grid with search) → picks reveal / bracket → match (Vote A / B,

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+- Movie night is much faster, and guests' films no longer stop loading. With a big library and several guests on the same Wi-Fi, the guests' posters ran out after a few minutes of browsing (they all counted as one visitor), so the film grid showed only titles. That limit now fits a full room.
+- The guest page loads tonight's films 60 at a time as you scroll, instead of the whole library at once, so the films show up in about a second instead of eight on a slow phone connection. Posters in the grid are smaller files, sized for the grid.
+- Picking a film or voting shows at once, on the guest page and in the panel. The film grid no longer redraws every poster whenever someone joins or picks.
+- The add-on fetches tonight's films from Jellyfin as soon as the lobby opens, so the film browser and the first guest don't wait. When the list is due for a refresh, picks and searches no longer wait either: the add-on answers from the list it has and refreshes it in the background.
+
 ## 0.2.0
 
 - Movie night is now a game in the add-on itself. Open Movie night, open the lobby, and everyone joins from their own panel. Each player picks films in secret, the picks flip over, and the films face off two at a time until one is left. Everyone votes on their own phone; a tie goes to a coin flip. The TV stays as it is during the game.

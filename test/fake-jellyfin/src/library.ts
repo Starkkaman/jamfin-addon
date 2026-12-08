@@ -162,7 +162,19 @@ export interface DemoLibrary {
   userData: Map<string, Map<string, { positionTicks: number; played: boolean; favorite: boolean; lastPlayed?: string }>>;
 }
 
-export function buildDemoLibrary(): DemoLibrary {
+/** Word lists for the generated scale films (FAKE_JELLYFIN_FILMS): invented titles with a number, never a real one. */
+const GEN_A = ['Cobalt', 'Copper', 'Velvet', 'Paper', 'Hollow', 'Silver', 'Northern', 'Quiet', 'Restless', 'Crooked', 'Lantern', 'Salt'];
+const GEN_B = ['Orchard', 'Harbour', 'Comet', 'Lighthouse', 'Meadow', 'Signal', 'Ferry', 'Atlas', 'Garden', 'Engine', 'Tide', 'Kite'];
+const GEN_GENRES = ['Drama', 'Comedy', 'Thriller', 'Romance', 'Family', 'Animation', 'Mystery', 'Adventure', 'Science Fiction', 'Documentary', 'Horror', 'Fantasy'];
+const GEN_RATINGS = ['G', 'PG', 'PG-13', 'R', 'NC-17', ''];
+const GEN_WORDS = 'an invented story about a small town where a stubborn inventor and a travelling musician find a map that leads them across rivers and cold mountains while old friends keep secrets and the winter comes early'.split(' ');
+
+export interface DemoLibraryOptions {
+  /** Extra generated films (scale tests: e.g. 900), with realistic metadata and invented numbered titles. */
+  extraFilms?: number;
+}
+
+export function buildDemoLibrary(opts: DemoLibraryOptions = {}): DemoLibrary {
   const items = new Map<string, DemoItem>();
   const add = (it: DemoItem) => {
     items.set(it.Id, it);
@@ -282,6 +294,39 @@ export function buildDemoLibrary(): DemoLibrary {
       }),
     );
   });
+
+  for (let i = 0; i < (opts.extraFilms ?? 0); i++) {
+    const title = `${GEN_A[i % GEN_A.length]} ${GEN_B[Math.floor(i / GEN_A.length) % GEN_B.length]} ${Math.floor(i / (GEN_A.length * GEN_B.length)) + 2}`;
+    const id = hexId(`genfilm:${i}`);
+    const words = Array.from({ length: 70 + (i % 40) }, (_, k) => GEN_WORDS[(i * 3 + k * 7) % GEN_WORDS.length]).join(' ');
+    const year = 1960 + (i % 64);
+    add(
+      base(id, title, 'Movie', {
+        ParentId: movies.Id,
+        ProductionYear: year,
+        PremiereDate: dateOf(year, i),
+        DateCreated: new Date(Date.UTC(2023, 0, 1) + i * 3_600_000).toISOString(),
+        ...(GEN_RATINGS[i % GEN_RATINGS.length] ? { OfficialRating: GEN_RATINGS[i % GEN_RATINGS.length] } : {}),
+        CommunityRating: 4 + ((i * 37) % 50) / 10,
+        CriticRating: 30 + ((i * 13) % 70),
+        RunTimeTicks: (80 + ((i * 11) % 80)) * 60 * TICKS_PER_SECOND,
+        Genres: [GEN_GENRES[i % GEN_GENRES.length]!, GEN_GENRES[(i * 5 + 3) % GEN_GENRES.length]!].filter((g, k, a) => a.indexOf(g) === k),
+        Tags: ['Blu-ray', 'Director cut', 'Festival', 'Remastered', 'Subtitled'].slice(0, 1 + (i % 5)),
+        Overview: words.charAt(0).toUpperCase() + words.slice(1) + '.',
+        Width: 1920,
+        Height: 1080,
+        VideoRangeType: 'SDR',
+        People: castOf(i),
+        Studios: [{ Name: STUDIOS[i % STUDIOS.length]!, Id: hexId(`studio:${STUDIOS[i % STUDIOS.length]}`) }],
+        Chapters: chaptersOf(5400, 6),
+        MediaStreams: filmStreams(i, false, false),
+        Container: 'mkv',
+        BackdropImageTags: [hexId(`tag:${id}:backdrop`).slice(0, 16)],
+        RemoteTrailers: [],
+        localTrailerIds: [],
+      }),
+    );
+  }
 
   for (const show of SHOWS) {
     const sid = hexId(`series:${show.name}`);

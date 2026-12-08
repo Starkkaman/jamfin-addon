@@ -11,6 +11,10 @@ import { render, type GuestState } from './views';
 
 const token = /^\/j\/([A-Za-z0-9_-]{43})$/.exec(location.pathname)?.[1] ?? '';
 const HEARTBEAT_MS = 15_000;
+/** Films per guest.films page: the grid asks for the next page as it scrolls (tonight can be ~900 films). */
+const FILMS_PAGE = 60;
+/** The grid's poster width (3 columns on a phone ≈ 120 css px at 2x); the game screens ask their own sizes. */
+export const GRID_ART_W = 240;
 
 const state: GuestState = {
   status: token ? 'connecting' : 'ended',
@@ -18,9 +22,12 @@ const state: GuestState = {
   view: null,
   viewAt: 0,
   films: [],
+  total: 0,
+  filmsLoading: false,
+  pending: new Map(),
   error: '',
   query: '',
-  art: (id: string) => `/j/${token}/art/${encodeURIComponent(id)}`,
+  art: (id: string, w = 360) => `/j/${token}/art/${encodeURIComponent(id)}?w=${w}`,
 };
 
 let ws: WebSocket | null = null;
@@ -52,11 +59,23 @@ function send(msg: GuestPageMessage): Promise<Extract<GuestServerMessage, { type
   });
 }
 
-async function loadFilms() {
-  const r = await send({ type: 'guest.films' });
-  if (r.ok) state.films = ((r.data as { films?: NightFilmView[] }).films ?? []).slice();
+let filmSeq = 0;
+/** Tonight's films, a page at a time: `more` = the next page (the grid scrolled near its end), else from the top. */
+async function loadFilms(more = false) {
+  if (more && (state.filmsLoading || state.films.length >= state.total)) return;
+  const my = ++filmSeq;
+  state.filmsLoading = true;
+  const r = await send({ type: 'guest.films', ...(state.query ? { query: state.query } : {}), start: more ? state.films.length : 0, limit: FILMS_PAGE });
+  if (my !== filmSeq) return;
+  state.filmsLoading = false;
+  if (r.ok) {
+    const d = r.data as { films?: NightFilmView[]; total?: number };
+    state.films = more ? [...state.films, ...(d.films ?? [])] : (d.films ?? []).slice();
+    state.total = d.total ?? state.films.length;
+  }
   update();
 }
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
 function onMessage(m: GuestServerMessage) {
   switch (m.type) {
@@ -136,7 +155,11 @@ const actions = {
     update();
   },
   async pick(film: NightFilmView, picked: boolean) {
+    // Shown at once (the card, the tray, the count); the server's view or an error settles it.
+    state.pending.set(film.id, { film, on: !picked });
+    update();
     const r = await send(picked ? { type: 'night2.unpick', filmId: film.id } : { type: 'night2.pick', filmId: film.id });
+    state.pending.delete(film.id);
     state.error = r.ok ? '' : errorText(r.code);
     update();
   },
@@ -148,6 +171,11 @@ const actions = {
   search(q: string) {
     state.query = q;
     update();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => void loadFilms(), 250);
+  },
+  more() {
+    void loadFilms(true);
   },
 };
 export type GuestActions = typeof actions;
@@ -168,7 +196,7 @@ setInterval(() => {
 // The game screens (web/src/night/game.ts) talk through this seam: no trailers, no Play on the TV, no Jellyfin.
 setNightHost({
   request: (msg) => send(msg as GuestPageMessage),
-  poster: (id) => state.art(id),
+  poster: (id, w) => state.art(id, w),
   trailer: null,
   champion: null,
   myName: () => state.name ?? '',

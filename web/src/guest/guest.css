@@ -41,3 +41,4 @@
 .g-night .mn-head.done{box-shadow:inset 4px 0 0 var(--gold-fill)}
 .g-film .art{position:relative;overflow:hidden}
 .g-film .tick{position:absolute;z-index:2;right:6px;top:6px;width:28px;height:28px;display:grid;place-items:center;background:var(--gold-fill);color:#10141d;font-weight:600}
+.g-end{height:1px}

@@ -339,10 +339,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
       engine: hub.nightRoom.engine,
       guests,
       access: (haUserId, deviceName) => library.context({ haUserId, deviceName }),
-      art: async (haUserId, deviceName, itemId) => {
+      art: async (haUserId, deviceName, itemId, width) => {
         const cred = store.token(haUserId);
         if (!cred) return null;
-        const img = await artwork.get({ itemId, type: 'Primary', width: bucketWidth(360), tag: '' }, { token: cred.token, haUserId, deviceName });
+        const img = await artwork.get({ itemId, type: 'Primary', width: bucketWidth(width ?? 360), tag: '' }, { token: cred.token, haUserId, deviceName });
         return { body: img.body, contentType: img.contentType };
       },
     });

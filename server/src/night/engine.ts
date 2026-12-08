@@ -124,6 +124,11 @@ export class NightEngine {
     return this.night !== null;
   }
 
+  /** The view version (bumped on every change; -1 without a night): cheap change detection for caches. */
+  get version(): number {
+    return this.night?.v ?? -1;
+  }
+
   phase(): NightPhase {
     const n = this.night;
     if (!n) return 'idle';

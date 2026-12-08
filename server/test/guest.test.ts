@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { GuestLinks, LINK_TTL_MS, newToken, TOKEN_RE } from '../src/guest/links.js';
 import { clientAddress, RateLimiter, viaHttps } from '../src/guest/limits.js';
-import { cleanName, GuestLinkError, guestMessage, SEAT_COOKIE, startGuestServer, type GuestLimits, type GuestService } from '../src/guest/server.js';
+import { cleanName, filmsPage, FILMS_PAGE_MAX, GuestLinkError, guestArtWidth, guestMessage, SEAT_COOKIE, startGuestServer, type GuestLimits, type GuestService } from '../src/guest/server.js';
+import type { NightFilmView } from '../src/night/protocol.js';
 import type { GuestServerMessage } from '../src/guest/protocol.js';
 import { DEMO_FILMS, FakeBridge, OFF_THEME_ID } from './guest-fake.js';
 import { tempDir, until } from './helpers.js';
@@ -273,6 +274,54 @@ describe('guest listener', () => {
     for (const id of [OFF_THEME_ID, '..%2F..%2Fapi', 'a'.repeat(65)]) expect((await get(`/j/${t}/art/${id}`)).status, id).toBe(404);
     expect(bridge.artRequests).toEqual([DEMO_FILMS[0]!.id]);
     expect((await get(`/j/${newToken()}/art/${DEMO_FILMS[0]!.id}`)).status).toBe(404);
+  });
+
+  it('serves a whole room of guests on one address (home Wi-Fi behind the proxy)', async () => {
+    // 0.2.1: six guests on one Wi-Fi shared the per-address poster limit (600/min); browsing the grid ran it dry and
+    // every poster after that failed. A full room (11 guests) joins, and 900 posters in a minute are still served.
+    await start();
+    const { url } = svc.createGuestLink('night-1');
+    for (let i = 1; i <= 11; i++) {
+      const g = connect(url, { cookie: await seatCookie(url) });
+      expect(await g.call({ type: 'guest.join', name: `Guest ${i}` }), `guest ${i}`).toMatchObject({ ok: true });
+    }
+    const t = tokenOf(url);
+    const status: number[] = [];
+    for (let i = 0; i < 900; i += 50) {
+      const batch = Array.from({ length: 50 }, (_, k) => get(`/j/${t}/art/${DEMO_FILMS[(i + k) % DEMO_FILMS.length]!.id}?w=240`).then((r) => r.status));
+      status.push(...(await Promise.all(batch)));
+    }
+    expect(status.filter((x) => x !== 200)).toEqual([]);
+  });
+
+  it('pages tonight’s films for the grid and sizes posters by ?w=', async () => {
+    await start();
+    const { url } = svc.createGuestLink('night-1');
+    const a = connect(url, { cookie: await seatCookie(url) });
+    await a.call({ type: 'guest.join', name: 'Dot' });
+    const all = (await a.call({ type: 'guest.films' })) as { ok: true; data: { films: NightFilmView[]; start: number; total: number } };
+    expect(all.data.films.map((f) => f.id)).toEqual(DEMO_FILMS.map((f) => f.id));
+    expect(all.data.films.every((f) => f.overview === null)).toBe(true);
+    expect(await a.call({ type: 'guest.films', start: 1, limit: 2 })).toMatchObject({
+      ok: true,
+      data: { start: 1, total: DEMO_FILMS.length, films: DEMO_FILMS.slice(1, 3).map((f) => ({ id: f.id })) },
+    });
+    const q = DEMO_FILMS[2]!.title.slice(2, 8).toUpperCase();
+    const found = (await a.call({ type: 'guest.films', query: q, limit: 60 })) as typeof all;
+    expect(found.data.films.map((f) => f.id)).toContain(DEMO_FILMS[2]!.id);
+    expect(found.data.total).toBe(DEMO_FILMS.filter((f) => f.title.toLowerCase().includes(q.toLowerCase())).length);
+    const many = Array.from({ length: 300 }, (_, i) => ({ ...DEMO_FILMS[0]!, id: `x${i}`, title: `Film ${i}` }));
+    expect(filmsPage(many, { limit: 1000 }).films).toHaveLength(FILMS_PAGE_MAX);
+    expect(filmsPage(many, { start: 290, limit: 60 })).toMatchObject({ start: 290, total: 300 });
+    expect(filmsPage(many, {}).films).toHaveLength(300);
+
+    const t = tokenOf(url);
+    const id = DEMO_FILMS[0]!.id;
+    for (const [w, want] of [['240', 240], ['', 360], ['100', 160], ['5000', 600], ['abc', 360]] as const) {
+      expect((await get(`/j/${t}/art/${id}${w ? `?w=${w}` : ''}`)).status).toBe(200);
+      expect(bridge.artWidths.at(-1), w).toBe(want);
+    }
+    expect(guestArtWidth('361')).toBe(600);
   });
 
   it('seats a guest over the websocket; a reload keeps the seat', async () => {

@@ -121,11 +121,12 @@ server/ — Node 22 + TS (ws)
   test/night/ — fakes.ts (FakeTime timers, Demo Film), bracket (sizes 2–60, byes, merge, same-picker property),
                 filters (ratings, filters, themes), engine (players, away/drop, secrecy property, picks, auto start,
                 votes → results/next/open, tie → coin, host controls, phase events), hub (night2 via the websocket:
-                lobby push, films/themes, secret picks, not_linked, fire_event)
+                lobby push, films/themes, secret picks, not_linked, fire_event), scale (~900 films: stale film list
+                answers at once + one refresh, guests' tonight list once per engine change)
   test/guest-night.test.ts — GuestNight over the real engine (host-only links, seats, films, handover, revoke)
   test/guest.test.ts — guest listener: tokens (entropy, expiry, revoke, constant-time path), limits + trusted proxy,
                        no ingress trust, poster allow-list, headers, seats over ws (reload keeps the seat), no tokens in
-                       logs; guest-fake.ts — FakeBridge (in-memory night, Demo films) also used by test/ui/guest-stack.ts
+                       logs, a room of guests on one address, film pages + ?w= poster sizes; guest-fake.ts — FakeBridge (in-memory night, Demo films) also used by test/ui/guest-stack.ts
 
 web/ — Vite + TS, no framework (base './' for ingress)
   index.html — #app host; src/main.ts — entry: theme, routes (registerRoute), websocket, shell, desktop TV rail
@@ -180,15 +181,15 @@ web/ — Vite + TS, no framework (base './' for ingress)
   vite.config.ts — two entries (index.html, guest.html); dev server on 127.0.0.1, proxy /api (+ws) and /art → server
   guest.html — movie night guest page (served at /j/<token> by server/src/guest; assets resolve to /j/assets)
   src/guest/ — main.ts (websocket /j/<token>/ws, state, actions, heartbeat, nightHost for guests), views.ts (name,
-               lobby + film grid, then the panel's game screens from night/game.ts without host/trailer/Play/Jellyfin,
+               lobby + film grid: pages of 60 as it scrolls, cards made once, picks shown at once; then the panel's game screens from night/game.ts without host/trailer/Play/Jellyfin,
                taken out, over), guest.css (g-* classes)
 
 test/fake-jellyfin/ — fake Jellyfin for dev and tests
   src/library.ts — invented "Demo Library": 43 films (one starts with a digit), 2 shows (seasons, episodes), 3
                    collections, users Ada + Bram + Guest, resume points, invented people + studios, chapters, media
                    streams (4K/HDR10/Dolby Vision, DTS-HD MA/TrueHD Atmos/AAC, subtitles), local trailers (mp4 + mkv),
-                   remote trailer URLs
-  src/media.ts — generated PNGs (per-item colour) and trailer byte blobs (MP4/WebM/MKV headers)
+                   remote trailer URLs; extraFilms option = generated scale films (invented numbered titles)
+  src/media.ts — generated PNGs (per-item colour; padPng = real poster sizes) and trailer byte blobs (MP4/WebM/MKV)
   src/server.ts — HTTP API subset: auth (MediaBrowser header, recorded), System/Info/Public, AuthenticateByName,
                   Quick Connect, Users/Me, UserViews, Items (filters/sort/paging/search), Resume, NextUp, Seasons,
                   Episodes, item, Similar, LocalTrailers, PlaybackInfo, images, /Videos/<id>/stream with Range,
@@ -198,7 +199,8 @@ test/fake-jellyfin/ — fake Jellyfin for dev and tests
                   Similar, LocalTrailers, PlaybackInfo, Items/Latest, Persons, UserPlayedItems (POST/DELETE), images
                   (items + people), /Videos/<id>/stream (static, Range) and stream.mp4 (transcode);
                   test hook POST /__fake/quickconnect/authorize
-  src/main.ts — standalone runner for npm run dev
+  src/main.ts — standalone runner for npm run dev; scale runs: FAKE_JELLYFIN_FILMS, FAKE_JELLYFIN_REAL_IMAGES=1 (about
+                0.2 byte/px, 1000 × 1500 originals), FAKE_JELLYFIN_IMAGE_MS, FAKE_JELLYFIN_ITEMS_MS (per 100 items)
 
 test/fake-ha/ — fake Home Assistant for dev and tests
   src/fixture.ts — invented "Demo Home": HA users (Ada owner/admin, Bram, Cleo, Supervisor), 1–2 Jamfin TVs with

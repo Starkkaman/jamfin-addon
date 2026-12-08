@@ -137,22 +137,34 @@ export function matchScreen(): Screen {
     <p class="quiet" data-p="msg" role="status"></p><div class="mn-box" data-s="players"></div>`;
   const $ = (k: string) => page.querySelector<HTMLElement>(`[data-s=${k}]`)!;
   const msg = page.querySelector<HTMLElement>('[data-p=msg]')!;
+  let last: NightView | null = null;
   wire(page, msg, (b) => {
     if (b.dataset.vote === undefined) return false;
-    void nightSend({ type: 'night2.vote', side: Number(b.dataset.vote) as 0 | 1 }).then((err) => err && say(msg, err));
+    const vote = Number(b.dataset.vote) as 0 | 1;
+    // The vote shows at once; the server's view follows (or an error puts the last view back).
+    if (last?.me) draw({ ...last, me: { ...last.me, vote } });
+    void nightSend({ type: 'night2.vote', side: vote }).then((err) => {
+      if (!err) return;
+      say(msg, err);
+      if (last) draw(last);
+    });
     return true;
   });
   artFallback(page);
+  const draw = (nv: NightView) => {
+    const m = nv.match;
+    patch($('head'), head(nv, m ? m.round : 'Head to head', m ? `Match ${m.no} of ${m.of}${m.sudden ? ' · revote' : ''}` : ''));
+    patch($('vs'), m ? `${side(nv, entryOf(nv, m.a), 0)}<span class="mn-x">VS</span>${side(nv, entryOf(nv, m.b), 1)}` : '');
+    patch($('status'), matchStatus(nv));
+    patch($('host'), hostStrip(nv, nv.phase === 'tie' ? '<button type="button" class="btn" data-act="flip">Flip now</button>' : ''));
+    patch($('players'), `<span class="kick">PLAYERS</span>${nv.players.map((p) => playerRow(p, nv, { votes: nv.phase === 'match' || nv.phase === 'countdown' })).join('')}`);
+  };
   return {
     kind: 'match',
     el: page,
     update(nv) {
-      const m = nv.match;
-      patch($('head'), head(nv, m ? m.round : 'Head to head', m ? `Match ${m.no} of ${m.of}${m.sudden ? ' · revote' : ''}` : ''));
-      patch($('vs'), m ? `${side(nv, entryOf(nv, m.a), 0)}<span class="mn-x">VS</span>${side(nv, entryOf(nv, m.b), 1)}` : '');
-      patch($('status'), matchStatus(nv));
-      patch($('host'), hostStrip(nv, nv.phase === 'tie' ? '<button type="button" class="btn" data-act="flip">Flip now</button>' : ''));
-      patch($('players'), `<span class="kick">PLAYERS</span>${nv.players.map((p) => playerRow(p, nv, { votes: nv.phase === 'match' || nv.phase === 'countdown' })).join('')}`);
+      last = nv;
+      draw(nv);
     },
   };
 }

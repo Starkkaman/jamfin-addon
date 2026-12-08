@@ -24,7 +24,7 @@ export interface GuestNightDeps {
   /** A HA user's Jellyfin access (Library.context; throws when not linked and no guest account). */
   access(haUserId: string, deviceName: string): NightAccess;
   /** A poster of one film with that HA user's Jellyfin account. */
-  art(haUserId: string, deviceName: string, itemId: string): Promise<GuestArt | null>;
+  art(haUserId: string, deviceName: string, itemId: string, width?: number): Promise<GuestArt | null>;
   filmsTtlMs?: number;
   now?: () => number;
 }
@@ -38,7 +38,9 @@ export class GuestNight {
   nightId: string | null = null;
   /** The HA user whose library guests pick from (the host who made the latest link). */
   private owner: NightViewer | null = null;
-  private films: { at: number; owner: string; list: Promise<FilmLite[]> } | null = null;
+  private films: { at: number; owner: string; list: Promise<FilmLite[]>; refreshing?: boolean } | null = null;
+  /** filmsTonight() for one owner list + engine version (every poster request asks; ~900 films each time before). */
+  private tonight: { own: FilmLite[]; key: string; list: NightFilmView[] } | null = null;
   /** Guest player id → engine seat. */
   private seats = new Map<string, string>();
   private subs = new Map<string, Set<{ cb: (v: NightView) => void; last: string }>>();
@@ -53,7 +55,7 @@ export class GuestNight {
       send: (seat, msg) => this.send(seat, msg),
       onView: (seat, cb) => this.onView(seat, cb),
       filmsTonight: () => this.filmsTonight(),
-      artFor: (id) => (this.owner ? deps.art(this.owner.id, this.owner.name, id) : Promise.resolve(null)),
+      artFor: (id, width) => (this.owner ? deps.art(this.owner.id, this.owner.name, id, width) : Promise.resolve(null)),
     };
     this.changed();
   }
@@ -68,6 +70,7 @@ export class GuestNight {
       this.nightId = null;
       this.owner = null;
       this.films = null;
+      this.tonight = null;
       this.seats.clear();
       this.deps.guests.revokeGuestLinks(ended);
     }
@@ -105,6 +108,8 @@ export class GuestNight {
     }
     if (this.owner?.id !== viewer.id) this.films = null;
     this.owner = { id: viewer.id, name: viewer.name };
+    // Guests come in seconds later: have tonight's films ready.
+    this.ownerFilms().catch(() => undefined);
     try {
       return { ok: true, data: this.deps.guests.createGuestLink(this.nightId) };
     } catch (err) {
@@ -179,16 +184,33 @@ export class GuestNight {
   private ownerFilms(): Promise<FilmLite[]> {
     const o = this.owner;
     if (!o) return Promise.resolve([]);
-    if (this.films && this.films.owner === o.id && this.now() - this.films.at < (this.deps.filmsTtlMs ?? 60_000)) return this.films.list;
-    let acc: NightAccess;
-    try {
-      acc = this.deps.access(o.id, o.name);
-    } catch {
-      return Promise.resolve([]);
+    let acc: NightAccess | null = null;
+    const access = () => {
+      try {
+        return (acc ??= this.deps.access(o.id, o.name));
+      } catch {
+        return null;
+      }
+    };
+    const hit = this.films;
+    if (hit && hit.owner === o.id) {
+      // Past the TTL: answer from the list we have, refresh behind it (as NightRoom does).
+      const a = this.now() - hit.at >= (this.deps.filmsTtlMs ?? 60_000) && !hit.refreshing ? access() : null;
+      if (a) {
+        hit.refreshing = true;
+        this.fetchFilms(a).then(
+          (list) => this.films === hit && (this.films = { at: this.now(), owner: o.id, list: Promise.resolve(list) }),
+          (err: Error) => {
+            hit.refreshing = false;
+            log.warn(`guest films refresh failed: ${err.message}`);
+          },
+        );
+      }
+      return hit.list;
     }
-    const list = acc.session
-      .items(acc.userId, { includeItemTypes: ['Movie'], recursive: true, sortBy: ['SortName'], sortOrder: 'Ascending', fields: FILM_FIELDS, limit: 5000 })
-      .then((r) => (r.Items ?? []).map(filmOf));
+    const a = access();
+    if (!a) return Promise.resolve([]);
+    const list = this.fetchFilms(a);
     const entry = { at: this.now(), owner: o.id, list };
     this.films = entry;
     list.catch((err: Error) => {
@@ -198,14 +220,26 @@ export class GuestNight {
     return list;
   }
 
-  /** Films that fit tonight's theme + filters (from the link owner's library) plus the bracket's entries. */
+  private fetchFilms(acc: NightAccess): Promise<FilmLite[]> {
+    return acc.session
+      .items(acc.userId, { includeItemTypes: ['Movie'], recursive: true, sortBy: ['SortName'], sortOrder: 'Ascending', fields: FILM_FIELDS, limit: 5000 })
+      .then((r) => (r.Items ?? []).map(filmOf));
+  }
+
+  /** Films that fit tonight's theme + filters (from the link owner's library) plus the bracket's entries. Kept until
+   *  the owner's list or the engine changes: every guest poster request checks its id against this. */
   private async filmsTonight(): Promise<NightFilmView[]> {
     const e = this.deps.engine;
     if (!e.active) return [];
+    const own = await this.ownerFilms().catch(() => [] as FilmLite[]);
+    const key = `${this.nightId}|${e.version}`;
+    if (this.tonight && this.tonight.own === own && this.tonight.key === key) return this.tonight.list;
     const eff = e.effective();
     const out = new Map<string, NightFilmView>();
-    for (const f of await this.ownerFilms().catch(() => [] as FilmLite[])) if (fits(eff, f)) out.set(f.id, filmView(f));
+    for (const f of own) if (fits(eff, f)) out.set(f.id, filmView(f));
     for (const entry of e.view(null).entries) if (!out.has(entry.film.id)) out.set(entry.film.id, entry.film);
-    return [...out.values()];
+    const list = [...out.values()];
+    if (e.active) this.tonight = { own, key: `${this.nightId}|${e.version}`, list };
+    return list;
   }
 }

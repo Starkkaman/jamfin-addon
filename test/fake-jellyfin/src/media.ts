@@ -1,6 +1,6 @@
 // Generated media for the fake Jellyfin: PNG images (a colour per item, a lighter band) and trailer byte blobs that
 // start like an MP4, WebM or MKV file (not decodable video; enough for Range and proxy tests).
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 
 const CRC_TABLE = (() => {
@@ -49,6 +49,15 @@ export function makePng(width: number, height: number, rgb: [number, number, num
     chunk('IDAT', deflateSync(Buffer.concat(rows))),
     chunk('IEND', Buffer.alloc(0)),
   ]);
+}
+
+/** The PNG grown to about `bytes` with a private ancillary chunk of random filler (browsers skip it): real poster
+ *  sizes without real pictures. */
+export function padPng(png: Buffer, bytes: number): Buffer {
+  const pad = bytes - png.length - 12;
+  if (pad <= 0) return png;
+  const end = png.length - 12; // IEND chunk
+  return Buffer.concat([png.subarray(0, end), chunk('jfPd', randomBytes(pad)), png.subarray(end)]);
 }
 
 /** A stable colour for an id. */

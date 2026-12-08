@@ -85,7 +85,7 @@ export const seatOf = (haUserId: string) => `ha:${haUserId}`;
 
 export class NightRoom {
   readonly engine: NightEngine;
-  private films = new Map<string, { at: number; list: Promise<FilmLite[]> }>();
+  private films = new Map<string, { at: number; list: Promise<FilmLite[]>; refreshing?: boolean }>();
   private now: () => number;
 
   constructor(private deps: NightRoomDeps) {
@@ -110,17 +110,45 @@ export class NightRoom {
     this.engine.close();
   }
 
-  /** The viewer's films (cached per Jellyfin user). */
+  /** The viewer's films (cached per Jellyfin user). Past the TTL the cached list still answers at once while one
+   *  refresh runs behind it: a ~900-film list takes seconds on a small server, and a pick or a film page must not
+   *  wait for it (0.2.1). `fresh` waits for a new list (a film the cached list doesn't know). */
   private filmsOf(v: NightViewer, fresh = false): Promise<FilmLite[]> {
     const acc = this.deps.access(v.id, v.name);
     const hit = this.films.get(acc.userId);
-    if (hit && !fresh && this.now() - hit.at < (this.deps.filmsTtlMs ?? 60_000)) return hit.list;
-    const list = acc.session
+    if (hit && !fresh) {
+      if (this.now() - hit.at >= (this.deps.filmsTtlMs ?? 60_000) && !hit.refreshing) {
+        hit.refreshing = true;
+        this.fetchFilms(acc).then(
+          (list) => this.films.get(acc.userId) === hit && this.films.set(acc.userId, { at: this.now(), list: Promise.resolve(list) }),
+          (err: Error) => {
+            hit.refreshing = false;
+            log.warn(`night films refresh failed: ${err.message}`);
+          },
+        );
+      }
+      return hit.list;
+    }
+    const list = this.fetchFilms(acc);
+    const entry = { at: this.now(), list };
+    this.films.set(acc.userId, entry);
+    list.catch(() => this.films.get(acc.userId) === entry && this.films.delete(acc.userId));
+    return list;
+  }
+
+  private fetchFilms(acc: NightAccess): Promise<FilmLite[]> {
+    return acc.session
       .items(acc.userId, { includeItemTypes: ['Movie'], recursive: true, sortBy: ['SortName'], sortOrder: 'Ascending', fields: FILM_FIELDS, limit: MAX_FILMS })
       .then((r) => (r.Items ?? []).map(filmOf));
-    this.films.set(acc.userId, { at: this.now(), list });
-    list.catch(() => this.films.delete(acc.userId));
-    return list;
+  }
+
+  /** Fetch the viewer's film list now (in the lobby), so the film browser opens without waiting for Jellyfin. */
+  private warm(v: NightViewer) {
+    try {
+      this.filmsOf(v).catch(() => undefined);
+    } catch {
+      // not linked: the browser says so when it asks
+    }
   }
 
   private async lookup(v: NightViewer, id: string): Promise<FilmLite | null> {
@@ -135,8 +163,11 @@ export class NightRoom {
       switch (msg.type) {
         case 'night2.view':
           return { ok: true, data: this.view(v.id) };
-        case 'night2.join':
-          return reply(e.join(seat, 'ha', str(msg.name)?.trim() ? str(msg.name)! : v.name));
+        case 'night2.join': {
+          const r = reply(e.join(seat, 'ha', str(msg.name)?.trim() ? str(msg.name)! : v.name));
+          if (r.ok) this.warm(v);
+          return r;
+        }
         case 'night2.leave':
           return reply(e.leave(seat));
         case 'night2.rename':
