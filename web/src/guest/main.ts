@@ -27,7 +27,7 @@ const state: GuestState = {
   pending: new Map(),
   error: '',
   query: '',
-  art: (id: string, w = 360) => `/j/${token}/art/${encodeURIComponent(id)}?w=${w}`,
+  art: (id: string, w = 360) => `/j/${token}/art/${encodeURIComponent(id)}.jpg?w=${w}`,
 };
 
 let ws: WebSocket | null = null;

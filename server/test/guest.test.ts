@@ -271,8 +271,12 @@ describe('guest listener', () => {
     expect(ok.status).toBe(200);
     expect(ok.headers.get('content-type')).toBe('image/png');
     expect(ok.headers.get('content-security-policy')).toContain("default-src 'self'");
+    // With an image extension (static for CrowdSec / proxies) and a long cache.
+    const ext = await get(`/j/${t}/art/${DEMO_FILMS[0]!.id}.jpg?w=240`);
+    expect(ext.status).toBe(200);
+    expect(ext.headers.get('cache-control')).toContain('max-age=86400');
     for (const id of [OFF_THEME_ID, '..%2F..%2Fapi', 'a'.repeat(65)]) expect((await get(`/j/${t}/art/${id}`)).status, id).toBe(404);
-    expect(bridge.artRequests).toEqual([DEMO_FILMS[0]!.id]);
+    expect(bridge.artRequests).toEqual([DEMO_FILMS[0]!.id, DEMO_FILMS[0]!.id]) // plain + .jpg: the extension is stripped before the lookup;
     expect((await get(`/j/${newToken()}/art/${DEMO_FILMS[0]!.id}`)).status).toBe(404);
   });
 

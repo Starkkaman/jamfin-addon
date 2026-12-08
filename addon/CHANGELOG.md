@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Guest posters end in .jpg and are cached for a day, so a proxy's bot protection (like CrowdSec) sees them as images, not page crawling, and phones don't download them again.
+
 ## 0.2.1
 
 - Movie night is much faster, and guests' films no longer stop loading. With a big library and several guests on the same Wi-Fi, the guests' posters ran out after a few minutes of browsing (they all counted as one visitor), so the film grid showed only titles. That limit now fits a full room.

@@ -309,7 +309,7 @@ export async function startGuestServer(opts: GuestServerOptions): Promise<GuestS
     const img = await bridge.artFor(id, width).catch(() => null);
     if (!img || !/^image\/[a-z0-9.+-]+$/i.test(img.contentType)) return text(req, res, 404, 'not found');
     res
-      .writeHead(200, headers(req, { 'content-type': img.contentType, 'cache-control': 'private, max-age=3600', 'content-length': img.body.length }))
+      .writeHead(200, headers(req, { 'content-type': img.contentType, 'cache-control': 'private, max-age=86400, immutable', 'content-length': img.body.length }))
       .end(img.body);
   };
 
@@ -335,7 +335,8 @@ export async function startGuestServer(opts: GuestServerOptions): Promise<GuestS
     if (r === 'unknown' || r === 'ended') return over(req, res, r === 'ended' ? 410 : 404);
     if (m[2] === '/') return res.writeHead(308, headers(req, { location: `/j/${token}`, 'cache-control': 'no-store' })).end();
     if (m[2] === '/ws') return text(req, res, 426, 'websocket only');
-    if (m[3] !== undefined) return serveArt(req, res, r.bridge, m[3], ip, width);
+    // Posters carry an image extension (<id>.jpg) so proxies and CrowdSec count them as static files, not pages.
+    if (m[3] !== undefined) return serveArt(req, res, r.bridge, m[3].replace(/\.(jpe?g|webp|png)$/i, ''), ip, width);
     return servePage(req, res, r.link, token);
   };
 
