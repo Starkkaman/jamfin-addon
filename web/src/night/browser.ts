@@ -6,7 +6,7 @@ import { icons } from '../icons';
 import { quiet } from '../remote';
 import { href } from '../router';
 import type { NightFilmsReply, NightFilmView, NightView } from '../types';
-import { nightSend, patch, type Screen } from '../views/night';
+import { nightSend, patch, type Screen } from './core';
 import { request } from '../ws';
 import { art, minutes, nightError, themeName } from './parts';
 

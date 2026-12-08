@@ -58,9 +58,9 @@ linking, playing on the TV, movie night and troubleshooting.
 - **On the TV:** a remote with the timecode, a chapter scrubber, −10 / play-pause / +30, chapter steps, Skip intro
   and friends, chapter / audio / subtitle lists and Stop; the TV's bias light (on/off, mode, brightness) when it has
   one. On a desktop the TV stays in a rail on the right.
-- **Movie night:** set it up from the panel (theme, films per player, rating and length limits, unwatched only), host
-  it live (reveal, show now, revote, pause, end) and let the household join from their own panels; the champion
-  plays on the TV.
+- **Movie night, played in the add-on:** everyone picks films in secret on their own phone, the picks flip over and
+  face off two at a time (votes, ties settled by a coin), and the champion plays on the TV or opens in Jellyfin.
+  Friends without Home Assistant join with a one-night guest link (QR code).
 - **Phone, tablet and desktop** layouts, day and night themes.
 
 ## Privacy

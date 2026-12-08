@@ -79,6 +79,9 @@ describe('night engine: players', () => {
     expect(e.start(seat(1))).toEqual({ ok: false, code: 'host_only' });
     expect(e.takeOut(seat(2), 'p3').ok).toBe(true);
     expect(e.view(seat(3)).me).toBeNull();
+    // taken out = out for the night: the same seat can't join again (a guest reloading its link)
+    expect(e.join(seat(3), 'guest', 'Back again')).toEqual({ ok: false, code: 'gone' });
+    expect(e.view(seat(1)).players).toHaveLength(2);
     expect(e.leave(seat(2)).ok).toBe(true);
     expect(e.view(seat(1)).me?.host).toBe(true);
     expect(e.leave(seat(1)).ok).toBe(true);

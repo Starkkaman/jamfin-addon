@@ -1,36 +1,24 @@
 // Movie night shared pieces: film art + meta, player rows with pick dots, the bracket, the theme sheet, the toast,
 // error lines and the local countdown (views carry `leftMs` at send time; the browser counts down itself).
-import { esc, el, frag, sized } from '../dom';
-import { avatarColour } from '../shell';
+import { esc, el, frag } from '../dom';
 import type { NightEntryView, NightFilmView, NightPlayerView, NightRoundView, NightThemeView, NightView } from '../types';
+import { nightHost, tintOf } from './core';
 
-export const NIGHT_MESSAGES: Record<string, string> = {
-  no_night: 'No movie night is running.',
-  not_joined: 'Join the night first.',
-  full: 'The night is full.',
-  joins: 'Too many joins tonight. Ask the host.',
-  name: 'Pick a name of 1 to 20 characters.',
-  name_taken: 'Someone already has that name. Try another.',
-  gone: 'The host took you out of the night.',
-  not_now: 'That can’t be done right now.',
-  host_only: 'Only the host can do that.',
-  picks_full: 'You already have all your picks. Take one out first.',
-  already: 'You already picked that film.',
-  unfit: 'That film doesn’t fit tonight’s theme.',
-  unknown_film: 'That film isn’t in the library any more.',
-  rate_limited: 'Slow down a little and try again.',
-  not_linked: 'Link your Jellyfin account to pick films.',
-  disconnected: 'Not connected to the add-on. Try again in a moment.',
-  timeout: 'No answer from the add-on.',
-};
-export const nightError = (code: string, error?: string) => NIGHT_MESSAGES[code] ?? (error || 'That didn’t work.');
+export { countdownSecs, NIGHT_MESSAGES, nightError, reducedMotion } from './core';
 
-/** Poster URL through the add-on's art proxy (relative: works under ingress). */
-export const posterUrl = (id: string, w: number) => sized(`art/${encodeURIComponent(id)}/Primary`, w)!;
-
+/** Poster: the add-on's art proxy (panel) or the guest link's; under it the title on the film's own tint, which is
+ *  what shows when there is no poster (the image is dropped on error). */
 export function art(f: NightFilmView | null | undefined, w = 300): string {
   if (!f) return '<span class="noart">?</span>';
-  return `<span class="noart" aria-hidden="true">${esc(f.title)}</span><img src="${esc(posterUrl(f.id, w))}" alt="" loading="lazy">`;
+  return `<span class="noart mn-tint t${tintOf(f.id)}" aria-hidden="true">${esc(f.title)}</span><img src="${esc(nightHost.poster(f.id, w))}" alt="" loading="lazy" data-art>`;
+}
+
+/** Drop broken posters inside `root` so the tinted title shows (images load after innerHTML; error doesn't bubble). */
+export function artFallback(root: HTMLElement) {
+  root.addEventListener('error', (e) => {
+    const t = e.target as HTMLElement;
+    if (t instanceof HTMLImageElement && t.hasAttribute('data-art')) t.remove();
+  }, true);
 }
 
 export function minutes(m: number | null): string {
@@ -51,7 +39,7 @@ export function playerRow(p: NightPlayerView, nv: NightView, opts: { votes?: boo
   const dots = Array.from({ length: nv.picksEach }, (_, i) => `<i class="${i < p.picks ? 'on' : ''}"></i>`).join('');
   const note = p.away ? 'Away' : opts.votes ? (p.voted ? 'Voted' : 'Deciding') : p.ready ? 'Ready' : '';
   return `<div class="mn-player${p.away ? ' away' : ''}" data-player="${esc(p.id)}">
-    <i class="av" style="background:${avatarColour(p.id)}" aria-hidden="true">${initial(p.name)}</i>
+    <i class="av mn-tint t${tintOf(p.id)}" aria-hidden="true">${initial(p.name)}</i>
     <span class="pname">${esc(p.name)}${me ? ' <span class="dim">(you)</span>' : ''}${p.host ? '<span class="mn-tag">HOST</span>' : ''}${p.kind === 'guest' ? '<span class="mn-tag guest">GUEST</span>' : ''}</span>
     ${opts.votes ? '' : `<span class="mn-dots" role="img" aria-label="${p.picks} of ${nv.picksEach} picked">${dots}</span>`}
     ${note ? `<span class="pnote">${note}</span>` : ''}
@@ -127,11 +115,23 @@ export function sheet(title: string, options: { value: string; label: string; on
 
 export const themeName = (t: NightThemeView) => (t.kind === 'any' ? 'Anything' : t.name);
 
-/** Seconds shown by a countdown at `now` (null while its wait runs, e.g. the picks reveal). */
-export function countdownSecs(ends: number, ms: number, now = performance.now()): number | null {
-  const left = ends - now;
-  if (left > ms) return null;
-  return Math.max(0, Math.ceil(left / 1000));
-}
+export const LENGTHS: [number | null, string][] = [
+  [null, 'Any'],
+  [90, 'Up to 1 h 30'],
+  [120, 'Up to 2 h'],
+  [150, 'Up to 2 h 30'],
+  [180, 'Up to 3 h'],
+];
+export const lengthLabel = (m: number | null) => LENGTHS.find((l) => l[0] === m)?.[1] ?? `Up to ${m} min`;
 
-export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** "Anything · up to PG-13 · any length · 2 picks each" (+ unwatched only). */
+export function settingsSummary(v: NightView): string {
+  const f = v.filters;
+  return [
+    themeName(v.theme),
+    f.maxRating ? `up to ${f.maxRating}` : 'any rating',
+    f.maxMinutes ? lengthLabel(f.maxMinutes).toLowerCase() : 'any length',
+    `${v.picksEach} ${v.picksEach === 1 ? 'pick' : 'picks'} each`,
+    ...(f.unwatchedOnly ? ['unwatched only'] : []),
+  ].join(' · ');
+}

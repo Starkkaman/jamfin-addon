@@ -308,6 +308,25 @@ describe('guest listener', () => {
     expect(await c.call({ type: 'guest.join', name: 'Eve' })).toMatchObject({ ok: false, code: 'cookies' });
   });
 
+  it('tells a guest the host took them out; the seat can’t come back', async () => {
+    await start();
+    const { url } = svc.createGuestLink('night-1');
+    const cookie = await seatCookie(url);
+    const a = connect(url, { cookie });
+    await until(() => a.msgs.find((m) => m.type === 'guest.hello'));
+    expect(await a.call({ type: 'guest.join', name: 'Dot' })).toMatchObject({ ok: true });
+    await until(() => a.msgs.find((m) => m.type === 'night2'));
+    bridge.takeOut('Dot');
+    await until(() => a.msgs.find((m) => m.type === 'guest.out'));
+    await until(() => bridge.subscribers() === 0);
+    // A reload doesn't seat it again, and a new name from the same browser is refused.
+    const b = connect(url, { cookie });
+    await until(() => b.msgs.find((m) => m.type === 'guest.hello'));
+    expect(b.msgs[0]).toEqual({ type: 'guest.hello', name: null });
+    expect(await b.call({ type: 'guest.join', name: 'Dot again' })).toMatchObject({ ok: false, code: 'gone' });
+    expect(bridge.players).toHaveLength(0);
+  });
+
   it('refuses cross-site websockets and unknown tokens', async () => {
     await start();
     const { url } = svc.createGuestLink('night-1');

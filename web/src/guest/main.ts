@@ -2,7 +2,9 @@
 // One websocket at /j/<token>/ws: guest.hello → name entry (or the seat back after a reload) → the engine's own
 // `night2` views. Guests pick, vote and see the champion; there is no Play on the TV here.
 import '../app.css';
+import '../night.css';
 import './guest.css';
+import { setClock, setNightHost, tick } from '../night/core';
 import { initTheme } from '../theme';
 import type { GuestPageMessage, GuestServerMessage, NightFilmView, NightView } from '../../../server/src/guest/protocol.js';
 import { render, type GuestState } from './views';
@@ -75,10 +77,15 @@ function onMessage(m: GuestServerMessage) {
     case 'guest.ended':
       state.status = 'ended';
       break;
+    case 'guest.out':
+      state.status = 'out';
+      state.name = null;
+      break;
     case 'night2': {
       const before = state.view;
       state.view = m.view;
       state.viewAt = performance.now();
+      setClock(m.view);
       // The theme or filters changed: the film list may have too.
       if (before && (before.theme.id !== m.view.theme.id || JSON.stringify(before.filters) !== JSON.stringify(m.view.filters))) void loadFilms();
       break;
@@ -109,6 +116,7 @@ function connect() {
     if (ws !== sock) return;
     ws = null;
     // 4000 = the night ended; 404 / 410 on the upgrade show up as 1006 before open: the page itself was served, so retry.
+    if (state.status === 'out') return update();
     if (e.code === 4000 || state.status === 'ended') {
       state.status = 'ended';
       return update();
@@ -154,8 +162,23 @@ setInterval(() => {
 }, HEARTBEAT_MS);
 // Countdowns tick locally between views.
 setInterval(() => {
-  if (state.view?.countdown) update();
-}, 500);
+  if (state.view?.countdown) tick(root);
+}, 200);
+
+// The game screens (web/src/night/game.ts) talk through this seam: no trailers, no Play on the TV, no Jellyfin.
+setNightHost({
+  request: (msg) => send(msg as GuestPageMessage),
+  poster: (id) => state.art(id),
+  trailer: null,
+  champion: null,
+  myName: () => state.name ?? '',
+  apply: (view) => {
+    if (state.view && view.v < state.view.v) return;
+    state.view = view;
+    setClock(view);
+    update();
+  },
+});
 
 initTheme();
 update();

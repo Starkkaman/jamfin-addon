@@ -124,6 +124,10 @@ name) and, in a later task, guests with a one-night link. Wire types: `server/sr
     (partial: maxRating G|PG|PG-13|R|NC-17|null, unratedOk, fromYear/toYear, maxMinutes, unwatchedOnly, minScore,
     genresIn/Out), `.picks {n}`, `.handover {playerId}`, `.remove {playerId}`. A theme or filter change drops picks
     that no longer fit and tells their owners (`me.dropped`).
+- `night2.jellyfin` (HA users only; answered by the hub, never forwarded for guests) → `{url}` =
+  `<Jellyfin server>/web/#/details?id=<champion id>` (the TV's reported server, else the jellyfin_url option);
+  `not_now` before the champion, `no_server` without a server. The champion's Open in Jellyfin link.
+- A seat the host takes out can't join again that night (`gone`); the guest listener tells that guest `guest.out`.
 - HA event `jamfin_addon_movienight` `{phase, jellyfin_item_id?, title?}` (via `fire_event`) on every phase change;
   champion carries the film's id and title.
 

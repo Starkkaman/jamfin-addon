@@ -70,6 +70,10 @@ export async function startStack({ base = Number(process.env.JAMFIN_UI_PORT_BASE
       const r = await fetch(`http://127.0.0.1:${ports.ha}/__fake/control`, { method: 'POST', body: JSON.stringify(body) });
       if (!r.ok) throw new Error(`fake HA control ${JSON.stringify(body)}: ${r.status}`);
     },
+    /** The fake HA's service calls so far: [{domain, service, service_data, target}]. */
+    async haCalls() {
+      return (await fetch(`http://127.0.0.1:${ports.ha}/__fake/calls`)).json();
+    },
     /** The fake Jellyfin authorizes a Quick Connect code as a Jellyfin user (someone typed it in a Jellyfin app). */
     async authorizeCode(code, userId) {
       const r = await fetch(`http://127.0.0.1:${ports.jf}/__fake/quickconnect/authorize?code=${encodeURIComponent(code)}&userId=${encodeURIComponent(userId)}`, { method: 'POST' });

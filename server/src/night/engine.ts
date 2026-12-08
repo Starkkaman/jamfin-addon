@@ -68,6 +68,8 @@ interface Night {
   players: Player[];
   /** Players taken out, kept for "picked by" names. */
   former: Map<string, Player>;
+  /** Seats the host took out: they can't join again tonight (a guest reloading its link stays out). */
+  out: Set<string>;
   host: string | null;
   joins: number;
   picksEach: number;
@@ -177,6 +179,7 @@ export class NightEngine {
         return OK;
       });
     }
+    if (n.out.has(seat)) return no('gone');
     if (this.nameTaken(name, null)) return no('name_taken');
     if (n.players.length >= NightRules.MAX_PLAYERS) return no('full');
     if (n.joins >= NightRules.MAX_JOINS) return no('joins');
@@ -380,7 +383,9 @@ export class NightEngine {
 
   takeOut(seat: string, playerId: string): NightResult {
     return this.asHost(seat, (n, me) => {
-      if (playerId === me.id || !n.players.some((p) => p.id === playerId)) return no('bad_request');
+      const p = n.players.find((x) => x.id === playerId);
+      if (playerId === me.id || !p) return no('bad_request');
+      n.out.add(p.seat);
       return this.removePlayer(playerId);
     });
   }
@@ -486,7 +491,7 @@ export class NightEngine {
 
   private open() {
     this.night = {
-      v: 0, stage: 'lobby', players: [], former: new Map(), host: null, joins: 0, picksEach: NightRules.PICKS_DEFAULT,
+      v: 0, stage: 'lobby', players: [], former: new Map(), out: new Set(), host: null, joins: 0, picksEach: NightRules.PICKS_DEFAULT,
       theme: ANYTHING, filters: { ...NO_FILTERS }, picks: new Map(), dropped: new Map(), bracket: null, current: null,
       votes: new Map(), sudden: false, tied: false, last: null, away: new Set(), seen: new Map(), auto: true, paused: false,
       countdown: null, introUntil: 0,

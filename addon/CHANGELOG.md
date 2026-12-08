@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- Movie night is now a game in the add-on itself. Open Movie night, open the lobby, and everyone joins from their own panel. Each player picks films in secret, the picks flip over, and the films face off two at a time until one is left. Everyone votes on their own phone; a tie goes to a coin flip. The TV stays as it is during the game.
+- At the end, "Play on the TV" starts the winning film, and "Open in Jellyfin" opens it in the Jellyfin web app. The add-on tells Home Assistant each step of the night (the `jamfin_addon_movienight` event), so your lights can follow along.
+- Friends without Home Assistant can play too, through a one-night guest link: the host taps "Invite a guest" and shares the QR code or the link. It works only for that night (at most 6 hours), shows only tonight's films, and guests can't play anything on the TV. The host can take a guest out, and can take the links back. This needs a public address for the add-on's guest port: see the documentation.
+- The lobby starts with your own next step ("Pick films (0 of 2)" or "Your picks are in"), and tonight's settings fit on one line that the host taps to change.
+
 ## 0.1.6
 
 - With two or more Jamfin TVs you can pick which one you control: tap "ON <TV>" at the top of the TV panel (on a computer) or of On the TV (on a phone). A small list shows each TV and whether it is off, on or playing. Play, the remote, the "someone is watching" alert and the TV panel then all follow the TV you picked. Your choice is remembered. With one TV nothing changes.

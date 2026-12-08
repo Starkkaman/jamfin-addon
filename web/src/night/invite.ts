@@ -3,14 +3,9 @@
 // sheet: never stored, never logged; closing the sheet drops it.
 import qrcode from 'qrcode-generator';
 import { esc, frag } from '../dom';
+import type { GuestLinkReply } from '../types';
 import { request } from '../ws';
 import { nightError } from './parts';
-
-/** server/src/guest/protocol.ts GuestLinkReply (not re-exported by server/src/protocol.ts yet). */
-interface GuestLink {
-  url: string;
-  expiresAt: string;
-}
 
 function qrSvg(text: string): string {
   const qr = qrcode(0, 'M');
@@ -41,7 +36,7 @@ async function copy(text: string, field: HTMLInputElement): Promise<boolean> {
 export async function inviteGuest(onError: (text: string) => void) {
   const r = await request({ type: 'night2.host.guestlink' });
   if (!r.ok) return onError(r.code === 'error' ? r.error || 'Guest links aren’t set up in the add-on’s options.' : nightError(r.code, r.error));
-  const link = r.data as GuestLink;
+  const link = r.data as GuestLinkReply;
   const ends = new Date(link.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const prev = document.activeElement as HTMLElement | null;
   const scrim = frag(`<div class="mn-scrim" data-testid="night-invite"><div class="mn-sheet" role="dialog" aria-modal="true" aria-label="Invite a guest">

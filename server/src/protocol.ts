@@ -37,6 +37,7 @@ export type * from './tv-protocol.js';
 // Movie night in the add-on (night2.*): engine-owned game, per-viewer views.
 import type { NightClientMessage, NightServerMessage } from './night/protocol.js';
 export type * from './night/protocol.js';
+export type { GuestLinkReply } from './guest/protocol.js';
 
 export type ServerMessage =
   | { type: 'hello'; version: string; user: HelloUser; tvs: TvSummary[]; tvId: string | null; features: Features }

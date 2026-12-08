@@ -1,18 +1,16 @@
 // Movie night game screens. bracket: on its first showing every pick flips over ("Picked by"), then the bracket;
 // match: one screen for match / countdown / tie / reveal (sides, votes, "Results in 3", the result with counts,
-// "Tied! Coin flip in 5" with the coin); champion: the winner, its path, Play on the TV (the only time the TV is
-// asked to do anything), New night for the host. Host strip: Show now, End (Flip now on a tie).
+// "Tied! Coin flip in 5" with the coin); champion: the winner, its path, Play on the TV + Open in Jellyfin for HA users
+// (the only time the TV is asked to do anything), New night for the host. Host strip: Show now, End (Flip now on a
+// tie). The guest page uses these same screens (night/core.ts nightHost: no trailers, no champion extras).
 import { el, esc } from '../dom';
-import { onPlayState, playOnTv, showLine, syncButtons } from '../play';
-import { href } from '../router';
 import type { NightEntryView, NightView } from '../types';
-import { nightSend, patch, twoTap, type Screen } from '../views/night';
-import { quiet } from '../remote';
-import { art, bracketHtml, entryOf, filmMeta, pickedBy, playerRow, reducedMotion, themeName } from './parts';
-import { session } from '../ws';
+import { nightHost, nightSend, patch, reducedMotion, say, twoTap, type Screen } from './core';
+import { art, artFallback, bracketHtml, entryOf, filmMeta, pickedBy, playerRow, themeName } from './parts';
 
-const head = (nv: NightView, title: string, sub = '') =>
-  `<span class="kick ink">MOVIE NIGHT · ${esc(themeName(nv.theme).toUpperCase())}</span><h2>${esc(title)}</h2>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}`;
+/** The header block: the same three lines on every screen (no jump between phases). */
+export const head = (nv: NightView, title: string, sub = '') =>
+  `<span class="kick ink">MOVIE NIGHT · ${esc(themeName(nv.theme).toUpperCase())}</span><h2>${esc(title)}</h2><p class="sub">${sub ? esc(sub) : '&nbsp;'}</p>`;
 
 function hostStrip(nv: NightView, extra = ''): string {
   if (!nv.me?.host) return '';
@@ -26,7 +24,7 @@ function wire(page: HTMLElement, msg: HTMLElement, more?: (b: HTMLButtonElement)
     if (!b || (more && more(b))) return;
     const send = async (type: string) => {
       const err = await nightSend({ type });
-      if (err) quiet(msg, err);
+      if (err) say(msg, err);
     };
     if (b.dataset.act === 'show') await send('night2.host.show');
     else if (b.dataset.act === 'flip') await send('night2.host.flip');
@@ -48,6 +46,7 @@ export function bracketScreen(): Screen {
   const $ = (k: string) => page.querySelector<HTMLElement>(`[data-s=${k}]`)!;
   const msg = page.querySelector<HTMLElement>('[data-p=msg]')!;
   wire(page, msg);
+  artFallback(page);
   const timers: number[] = [];
   let cardsBuilt = false;
 
@@ -59,9 +58,10 @@ export function bracketScreen(): Screen {
         <div class="cap"><span class="ct">${esc(e.film.title)}</span><span class="mn-by">${esc(pickedBy(e))}</span></div></div>`)
       .join('');
     const cards = [...$('cards').children] as HTMLElement[];
-    const span = Math.max(1200, nv.introMs - 1600);
-    const step = Math.min(900, Math.max(250, span / cards.length));
-    cards.forEach((c, i) => timers.push(window.setTimeout(() => c.classList.add('shown'), (reducedMotion() ? 200 : 500) + i * step)));
+    // One deliberate sweep: ≤ 80 ms between cards, the whole reveal ≤ 2.5 s; reduced motion = all at once.
+    if (reducedMotion()) return cards.forEach((c) => c.classList.add('shown'));
+    const step = cards.length > 1 ? Math.min(80, 1500 / (cards.length - 1)) : 0;
+    cards.forEach((c, i) => timers.push(window.setTimeout(() => c.classList.add('shown'), 300 + i * step)));
   };
 
   return {
@@ -72,7 +72,7 @@ export function bracketScreen(): Screen {
       const intro = nv.introMs > 0;
       const first = !(nv.bracket ?? []).some((r) => r.matches.some((m) => m.winner && m.a && m.b));
       patch($('head'), head(nv, intro ? 'The picks' : 'The bracket', intro ? 'Here’s what everyone picked.' : nv.match ? `Next: ${nv.match.round}, match ${nv.match.no} of ${nv.match.of}` : ''));
-      patch($('status'), `<span class="big">${statusLine(nv, `${first ? 'First' : 'Next'} matchup in {n}`, 'Revealing the picks…') || (intro ? 'Revealing the picks…' : 'Get ready')}</span>`);
+      patch($('status'), `<span class="big num">${statusLine(nv, `${first ? 'First' : 'Next'} matchup in {n}`, 'Revealing the picks…') || (intro ? 'Revealing the picks…' : 'Get ready')}</span>`);
       patch($('bracket'), nv.bracket ? `<span class="kick">BRACKET</span>${bracketHtml(nv, nv.bracket)}` : '');
       patch($('host'), hostStrip(nv));
     },
@@ -97,7 +97,7 @@ function side(nv: NightView, e: NightEntryView | null, k: 0 | 1): string {
     <span class="t">${esc(f?.title ?? '?')}</span>
     <span class="m">${esc(f ? filmMeta(f) : '')}</span>
     <span class="mn-by">${esc(pickedBy(e))}</span>
-    <span class="acts">${f ? `<a class="btn" href="${href('trailer', f.id)}" data-testid="trailer-${k ? 'b' : 'a'}">Trailer</a>` : ''}
+    <span class="acts">${f && nightHost.trailer ? `<a class="btn" href="${esc(nightHost.trailer(f.id))}" data-testid="trailer-${k ? 'b' : 'a'}">Trailer</a>` : ''}
     ${nv.me || res ? `<button type="button" class="btn mn-vote" data-vote="${k}" aria-pressed="${mine}" ${canVote ? '' : 'disabled'} aria-label="${esc(`${label}: ${f?.title ?? ''}`)}">${esc(label)}${mine && res ? '<small>YOUR VOTE</small>' : ''}</button>` : ''}</span>
   </div>`;
 }
@@ -122,7 +122,7 @@ function matchStatus(nv: NightView): string {
       const w = entryOf(nv, r?.winner)?.film.title ?? 'The winner';
       const how = !r ? '' : r.how === 'coin' ? 'wins the coin flip' : r.how === 'skip' ? 'goes through' : `wins ${Math.max(...r.votes)}–${Math.min(...r.votes)}`;
       const next = m.round === 'Final' ? 'The champion in {n}' : 'Next matchup in {n}';
-      return `${r?.how === 'coin' ? coin(nv) : ''}<span class="big" data-testid="night-result">${esc(`${w} ${how}`)}</span><span class="dim">${statusLine(nv, next)}</span>`;
+      return `${r?.how === 'coin' ? coin(nv) : ''}<span class="big" data-testid="night-result">${esc(`${w} ${how}`)}</span><span class="dim num">${statusLine(nv, next)}</span>`;
     }
     default:
       return `<span class="big mn-count" data-testid="night-voted">${esc(voted)}</span><span class="dim">${nv.me ? (m.sudden ? 'Tied: vote again. You can change your vote until the countdown ends.' : 'You can change your vote until the countdown ends.') : 'You’re watching this one.'}</span>`;
@@ -139,9 +139,10 @@ export function matchScreen(): Screen {
   const msg = page.querySelector<HTMLElement>('[data-p=msg]')!;
   wire(page, msg, (b) => {
     if (b.dataset.vote === undefined) return false;
-    void nightSend({ type: 'night2.vote', side: Number(b.dataset.vote) as 0 | 1 }).then((err) => err && quiet(msg, err));
+    void nightSend({ type: 'night2.vote', side: Number(b.dataset.vote) as 0 | 1 }).then((err) => err && say(msg, err));
     return true;
   });
+  artFallback(page);
   return {
     kind: 'match',
     el: page,
@@ -174,19 +175,18 @@ function path(nv: NightView, id: string): string {
 export function championScreen(): Screen {
   const page = el('div', 'mn-screen');
   page.dataset.screen = 'champion';
+  artFallback(page);
   const msg = el('p', 'quiet');
   let id = '';
-  const offPlay = onPlayState(() => syncButtons(page));
+  const extras = nightHost.champion?.() ?? null;
   page.addEventListener('click', async (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act]');
-    if (!b) return;
-    if (b.dataset.act === 'play' && id) {
-      const o = await playOnTv(id, { button: b });
-      showLine(msg, o.ok ? (o.note ? `Playing on the TV. ${o.note}` : 'Playing on the TV.') : o.busy ? null : o.message, o.ok ? 'ok' : 'err');
-    } else if (b.dataset.act === 'new') {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('button[data-act],a[data-act]');
+    if (!b || !id) return;
+    if (extras && (await extras.click(b, id, msg))) return;
+    if (b.dataset.act === 'new' && b instanceof HTMLButtonElement) {
       twoTap(b, async () => {
-        const err = (await nightSend({ type: 'night2.host.end' })) ?? (await nightSend({ type: 'night2.join', name: session.user?.name.slice(0, 20) }));
-        if (err) quiet(msg, err);
+        const err = (await nightSend({ type: 'night2.host.end' })) ?? (await nightSend({ type: 'night2.join', name: nightHost.myName().slice(0, 20) }));
+        if (err) say(msg, err);
       });
     }
   });
@@ -200,17 +200,17 @@ export function championScreen(): Screen {
       if (page.dataset.sig === sig) return;
       page.dataset.sig = sig;
       id = c.film.id;
-      page.innerHTML = `<div class="mn-head">${head(nv, 'Tonight’s film')}</div>
-        <div class="mn-champ" data-testid="night-champion"><span class="art">${art(c.film, 600)}</span>
+      page.innerHTML = `<div class="mn-head">${head(nv, 'Tonight’s film', `${nv.entries.length} films, one winner.`)}</div>
+        <div class="mn-champ" data-testid="night-champion" data-film="${esc(c.film.id)}"><span class="art">${art(c.film, 600)}</span>
           <div class="mn-actions"><span class="kick ink">CHAMPION</span><h2>${esc(c.film.title)}</h2>
             <p class="dim">${esc(filmMeta(c.film))}</p><p>${esc(pickedBy(c))}</p>
-            <button type="button" class="btn big gold" data-act="play" data-play data-testid="night-play">Play on the TV</button>
+            ${extras ? extras.html(c.film.id) : '<p class="mn-why">Enjoy the film!</p>'}
             <div class="mn-box"><span class="kick">THE PATH</span><ul class="mn-path">${path(nv, c.film.id)}</ul></div>
-            ${nv.me?.host ? '<button type="button" class="btn" data-act="new" data-label="New night">New night</button>' : '<p class="mn-why">The host can start a new night.</p>'}
+            ${nv.me?.host ? '<button type="button" class="btn" data-act="new" data-label="New night">New night</button>' : extras ? '<p class="mn-why">The host can start a new night.</p>' : ''}
           </div></div>`;
       page.querySelector('.mn-actions')!.append(msg);
-      syncButtons(page);
+      extras?.mount(page, id, msg);
     },
-    dispose: offPlay,
+    dispose: () => extras?.dispose(),
   };
 }

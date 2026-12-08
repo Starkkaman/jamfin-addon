@@ -199,6 +199,8 @@ export type NightClientMessage =
   | { type: 'night2.leave'; id?: number | string }
   | { type: 'night2.rename'; id?: number | string; name: string }
   /** Ask for the current view (also sent on connect when a night runs). */
+  /** HA users only (the hub answers; never a guest): the champion on the Jellyfin web app → NightJellyfinReply. */
+  | { type: 'night2.jellyfin'; id?: number | string }
   | { type: 'night2.view'; id?: number | string }
   /** Presence; the browser sends it every ~15 s while the night page is open. */
   | { type: 'night2.heartbeat'; id?: number | string }
@@ -232,3 +234,8 @@ export type NightClientMessage =
 export type NightServerMessage =
   | { type: 'night2'; view: NightView }
   | { type: 'night2.reaction'; side: 0 | 1; emoji: number; by: string };
+
+/** night2.jellyfin reply: <the Jellyfin server>/web/#/details?id=<champion id>. */
+export interface NightJellyfinReply {
+  url: string;
+}

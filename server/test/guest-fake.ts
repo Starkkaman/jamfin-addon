@@ -48,10 +48,13 @@ export class FakeBridge implements GuestGameBridge {
   winner: string | null = null;
   private subs = new Map<string, Set<(v: NightView) => void>>();
   private v = 0;
+  /** Seats the host took out: they can't come back tonight. */
+  private out = new Set<string>();
 
   async join(name: string, seatToken: string): Promise<GuestJoinResult> {
     const known = this.players.find((p) => p.seatToken === seatToken);
     if (known) return { ok: true, seat: { playerId: known.id, name: known.name } };
+    if (this.out.has(seatToken)) return { ok: false, code: 'gone' };
     if (this.phase !== 'lobby') return { ok: false, code: 'not_now' };
     if (this.players.length >= this.maxPlayers) return { ok: false, code: 'full' };
     if (this.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) return { ok: false, code: 'name_taken' };
@@ -126,6 +129,15 @@ export class FakeBridge implements GuestGameBridge {
   champion(id = 'demo-lantern') {
     this.phase = 'champion';
     this.winner = id;
+    this.push();
+  }
+
+  /** The host takes a player out (the engine's takeOut). */
+  takeOut(name: string) {
+    const p = this.players.find((x) => x.name === name);
+    if (!p) return;
+    this.out.add(p.seatToken);
+    this.players = this.players.filter((x) => x !== p);
     this.push();
   }
 

@@ -150,19 +150,20 @@ export async function startApp(opts: AppOptions): Promise<App> {
   let tvs: JamfinTv[] = [];
   let tvEntities = new Set<string>();
 
-  const jellyfin = new Jellyfin({
-    // The TV's current server, else the last one a TV reported (remembered in /data, so the library works with the TV
-    // off or Jamfin closed), else the jellyfin_url option.
-    baseUrl: () => {
-      for (const tv of tvs) {
-        const url = serverUrlOf(tv, states);
-        if (url) {
-          if (url !== store.settings.lastServerUrl) void store.updateSettings({ lastServerUrl: url });
-          return url;
-        }
+  // The TV's current server, else the last one a TV reported (remembered in /data, so the library works with the TV
+  // off or Jamfin closed), else the jellyfin_url option.
+  const serverUrl = (): string | null => {
+    for (const tv of tvs) {
+      const url = serverUrlOf(tv, states);
+      if (url) {
+        if (url !== store.settings.lastServerUrl) void store.updateSettings({ lastServerUrl: url });
+        return url;
       }
-      return store.settings.lastServerUrl || opts.jellyfinUrl || null;
-    },
+    }
+    return store.settings.lastServerUrl || opts.jellyfinUrl || null;
+  };
+  const jellyfin = new Jellyfin({
+    baseUrl: serverUrl,
     ...(opts.jellyfinTimeoutMs ? { timeoutMs: opts.jellyfinTimeoutMs } : {}),
   });
 
@@ -201,6 +202,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     accounts,
     nightAccess: (haUserId, deviceName) => library.context({ haUserId, deviceName }),
     fireEvent: (eventType, data) => ha.send('fire_event', { event_type: eventType, event_data: data }),
+    jellyfinUrl: serverUrl,
   });
   accounts.onChange = (userId: string) => void hub.refreshUser(userId).catch(() => undefined);
 

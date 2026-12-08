@@ -180,6 +180,27 @@ async function layoutBad(page, where) {
   assert.deepEqual(bad, [], where);
 }
 
+/** Text below 4.5:1 against its own background (visible, enabled, not over a poster). */
+async function contrastBad(page, where) {
+  const bad = await page.evaluate(() => {
+    const rgb = (c) => { const m = c.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0, 0]; return { r: m[0], g: m[1], b: m[2], a: m.length > 3 ? m[3] : 1 }; };
+    const lum = ({ r, g, b }) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+    const bgOf = (e) => { for (let n = e; n; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c.a > 0.5) return c; } return rgb(getComputedStyle(document.body).backgroundColor); };
+    const out = [];
+    for (const e of document.querySelectorAll('.nightv *')) {
+      const own = [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+      const r = e.getBoundingClientRect();
+      if (!own || !r.width || r.bottom < 0 || r.top > innerHeight || e.closest('.art, [aria-hidden=true], :disabled, .away')) continue;
+      const fg = rgb(getComputedStyle(e).color);
+      const [a, b] = [lum(fg), lum(bgOf(e))];
+      const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      if (ratio < 4.5) out.push(`${e.className || e.tagName} "${e.textContent.trim().slice(0, 16)}" ${ratio.toFixed(2)}`);
+    }
+    return out;
+  });
+  assert.deepEqual(bad, [], where);
+}
+
 before(async () => {
   stack = await startStack();
   await stack.link('ada');
@@ -207,12 +228,22 @@ describe('movie night (night2)', () => {
     assert.equal(await page.locator('[data-act=start]').isDisabled(), false, 'Bram and Cleo picked 3 films: Start works');
     assert.equal(await page.locator('[data-player=p3] .pnote').textContent(), 'Away');
     assert.equal(await page.locator('[data-player=p2] .mn-dots i.on').count(), 2);
-    await page.locator('[data-rating=PG-13]').click();
+    // the player's own next step leads, above tonight's settings (one summary row)
+    assert.match(await page.locator('[data-testid=night-pick]').innerText(), /Pick films\s+\(0 of 2\)/);
+    const order = await page.evaluate(() => [document.querySelector('[data-testid=night-next]'), document.querySelector('[data-testid=night-settings]')].map((e) => e.getBoundingClientRect().top));
+    assert.ok(order[0] < order[1], 'Pick films comes before the settings');
+    assert.equal(await page.locator('[data-testid=night-settings] .v').innerText(), 'Anything · any rating · any length · 2 picks each');
+    assert.ok(await page.evaluate(() => document.scrollingElement.scrollHeight <= innerHeight + 1), 'the lobby fits a 390×844 phone');
+    await page.locator('[data-testid=night-settings]').click();
+    await page.locator('[data-testid=night-settings-sheet] [data-rating=PG-13]').click();
     await page.locator('[data-rating=PG-13][aria-pressed=true]').waitFor();
     await page.locator('[data-act=more]').click();
     await page.locator('.sval', { hasText: '3' }).waitFor();
     await page.locator('[data-act=fewer]').click();
     await page.locator('.sval', { hasText: '2' }).waitFor();
+    await shot(page, 'settings-390-night');
+    await page.locator('[data-testid=night-settings-sheet] [data-close]').click();
+    await page.locator('[data-testid=night-settings] .v', { hasText: 'up to PG-13' }).waitFor();
     await shot(page, 'lobby-390-night');
     await layoutBad(page, 'lobby');
 
@@ -239,13 +270,16 @@ describe('movie night (night2)', () => {
     // back in the lobby the host changes the theme: the fixture drops a pick and the toast says so
     await page.locator('[data-testid=night-done]').click();
     await screen(page, 'lobby');
+    await page.locator('[data-testid=night-settings]').click();
     await page.locator('[data-act=theme]').click();
     await page.locator('[data-testid=night-sheet] [data-v="genre:Comedy"]').waitFor();
     await shot(page, 'theme-sheet-390-night');
     await page.locator('[data-testid=night-sheet] [data-v="genre:Comedy"]').click();
     await page.locator('[data-testid=night-toast]').waitFor();
     assert.match(await page.locator('[data-testid=night-toast]').textContent(), /out of your picks/);
-    await page.locator('.mn-row .val', { hasText: 'Comedy' }).waitFor();
+    await page.locator('[data-testid=night-settings-sheet] .mn-row .val', { hasText: 'Comedy' }).waitFor();
+    await page.locator('[data-testid=night-settings-sheet] [data-close]').click();
+    await page.locator('[data-testid=night-settings] .v', { hasText: 'Comedy' }).waitFor();
     await page.locator('[data-testid=night-pick]').click();
     await screen(page, 'browse');
     await page.locator('[data-pickfilm]:not([aria-pressed=true])').nth(3).click();
@@ -368,6 +402,7 @@ describe('movie night (night2)', () => {
       await screen(page, 'lobby');
       await shot(page, `lobby-${vp.width}-${mode}`);
       await layoutBad(page, `lobby ${vp.width} ${mode}`);
+      await contrastBad(page, `lobby ${vp.width} ${mode}`);
       await page.locator('[data-testid=night-pick]').click();
       await page.locator('[data-pickfilm]').nth(0).click();
       await page.locator('.mn-chip[data-unpick]').first().waitFor();
@@ -382,6 +417,10 @@ describe('movie night (night2)', () => {
       await page.locator('[data-vote="0"][aria-pressed=true]').waitFor();
       await shot(page, `match-${vp.width}-${mode}`);
       await layoutBad(page, `match ${vp.width} ${mode}`);
+      await contrastBad(page, `match ${vp.width} ${mode}`);
+      // match cards keep one height whatever the titles
+      const hs = await page.locator('.mn-side').evaluateAll((es) => es.map((e) => Math.round(e.getBoundingClientRect().height)));
+      assert.equal(hs[0], hs[1], 'both sides are the same height');
       assert.deepEqual(errors, []);
       await close();
     }

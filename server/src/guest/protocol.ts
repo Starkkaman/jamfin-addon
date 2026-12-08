@@ -21,6 +21,8 @@ export type GuestServerMessage =
   | { type: 'guest.joined'; name: string }
   /** The link expired, was revoked or the night ended: the page shows "This movie night is over". */
   | { type: 'guest.ended' }
+  /** The host took this guest out of the night: the seat is gone (it can't join again tonight). */
+  | { type: 'guest.out' }
   | { type: 'result'; id: number | string; ok: true; data?: NightFilmsReply | unknown }
   | { type: 'result'; id: number | string; ok: false; code: string }
   | NightServerMessage;

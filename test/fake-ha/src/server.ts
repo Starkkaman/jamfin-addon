@@ -25,7 +25,8 @@ export interface FakeHaOptions extends DemoHomeOptions {
   linkDelayMs?: number;
   /**
    * Test control over HTTP (UI tests run the fake as a separate process): POST /__fake/control with JSON
-   * {op: 'patch', entity_id, attributes?, state?} | {op: 'linkResult', result}. Off unless set.
+   * {op: 'patch', entity_id, attributes?, state?} | {op: 'linkResult', result}; GET /__fake/calls = the service
+   * calls so far (ServiceCall[]). Off unless set.
    */
   control?: boolean;
 }
@@ -497,6 +498,10 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
     return false;
   };
   const server = http.createServer((req, res) => {
+    if (opts.control && req.method === 'GET' && req.url === '/__fake/calls') {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(calls));
+      return;
+    }
     if (opts.control && req.method === 'POST' && req.url === '/__fake/control') {
       let raw = '';
       req.setEncoding('utf8');

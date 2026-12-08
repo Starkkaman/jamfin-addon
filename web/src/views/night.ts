@@ -9,25 +9,20 @@ import { el, esc } from '../dom';
 import { menu } from '../menu';
 import { browserScreen } from '../night/browser';
 import { inviteGuest } from '../night/invite';
-import { bracketScreen, championScreen, matchScreen } from '../night/game';
-import { countdownSecs, NIGHT_MESSAGES, nightError, playerRow, sheet, themeName, toast } from '../night/parts';
+import { bracketScreen, championScreen, head, matchScreen } from '../night/game';
+import { clock, nightSend, patch, setClock, setNightHost, tick, twoTap, type ChampionExtras, type Screen } from '../night/core';
+import { LENGTHS, lengthLabel, NIGHT_MESSAGES, nightError, playerRow, settingsSummary, sheet, themeName, toast } from '../night/parts';
+import { onPlayState, playOnTv, showLine, syncButtons } from '../play';
 import { quiet, switchHtml } from '../remote';
 import { go, href, type Route, type View } from '../router';
-import type { NightMaxRating, NightThemesReply, NightView } from '../types';
+import type { NightJellyfinReply, NightMaxRating, NightThemesReply, NightView } from '../types';
 import { onMessage, request, session } from '../ws';
 
-export interface Screen {
-  kind: string;
-  el: HTMLElement;
-  update(nv: NightView): void;
-  dispose?(): void;
-}
+export { clock, nightSend, patch, twoTap, type Screen };
 
 // ---------- module state: the latest view, the countdown clock, the heartbeat ----------
 
 let latest: NightView | null = null;
-/** performance.now() when the current countdown fires (null = none / paused). */
-export const clock: { ends: number | null; ms: number } = { ends: null, ms: 0 };
 const viewSubs = new Set<() => void>();
 /** Why the first view didn't come (the add-on refused night2.view). */
 let viewError: string | null = null;
@@ -38,8 +33,7 @@ function apply(nv: NightView) {
   if (latest && nv.v < latest.v && nv.phase === latest.phase) return;
   latest = nv;
   viewError = null;
-  clock.ends = nv.countdown && !nv.paused ? performance.now() + nv.countdown.leftMs : null;
-  clock.ms = nv.countdown?.ms ?? 0;
+  setClock(nv);
   const d = nv.me?.dropped ?? [];
   const sig = d.map((f) => f.id).join(',');
   if (sig && sig !== droppedSig) toast(d.length === 1 ? `The new settings took “${d[0]!.title}” out of your picks. Pick another film.` : `The new settings took ${d.length} films out of your picks. Pick again.`);
@@ -58,9 +52,45 @@ export async function askView() {
   }
 }
 
+/** Champion extras for HA users: Play on the TV (the only time the TV is asked anything) and Open in Jellyfin. */
+function championExtras(): ChampionExtras {
+  let mounted: HTMLElement | null = null;
+  const off = onPlayState(() => {
+    if (mounted) syncButtons(mounted);
+  });
+  return {
+    html: () => `<div class="mn-two"><button type="button" class="btn big gold" data-act="play" data-play data-testid="night-play">Play on the TV</button>
+      <a class="btn big" data-testid="night-jellyfin" target="_blank" rel="noopener noreferrer" hidden>Open in Jellyfin</a></div>`,
+    mount(page) {
+      mounted = page;
+      syncButtons(page);
+      void request({ type: 'night2.jellyfin' }).then((r) => {
+        const a = page.querySelector<HTMLAnchorElement>('[data-testid=night-jellyfin]');
+        if (!a || !r.ok) return;
+        a.href = (r.data as NightJellyfinReply).url;
+        a.hidden = false;
+      });
+    },
+    async click(b, id, line) {
+      if (b.dataset.act !== 'play' || !(b instanceof HTMLButtonElement)) return false;
+      const o = await playOnTv(id, { button: b });
+      showLine(line, o.ok ? (o.note ? `Playing on the TV. ${o.note}` : 'Playing on the TV.') : o.busy ? null : o.message, o.ok ? 'ok' : 'err');
+      return true;
+    },
+    dispose: off,
+  };
+}
+
 function startOnce() {
   if (started) return;
   started = true;
+  setNightHost({
+    request: (m) => request(m),
+    trailer: (id) => href('trailer', id),
+    myName: () => session.user?.name ?? '',
+    champion: championExtras,
+    apply,
+  });
   onMessage((m) => {
     if (m.type === 'night2') apply(m.view);
     if (m.type === 'hello') void askView();
@@ -69,54 +99,6 @@ function startOnce() {
   window.setInterval(() => {
     if (latest?.me && latest.phase !== 'idle' && document.visibilityState === 'visible') void request({ type: 'night2.heartbeat' });
   }, 15_000);
-}
-
-/** Send a night command; returns a friendly error line or null. */
-export async function nightSend(msg: { type: string; [k: string]: unknown }): Promise<string | null> {
-  const r = await request(msg);
-  if (r.ok) {
-    const d = r.data as { view?: NightView } | NightView | undefined;
-    if (d && 'phase' in d) apply(d);
-    else if (d && 'view' in d && d.view) apply(d.view);
-    return null;
-  }
-  return nightError(r.code, r.error);
-}
-
-/** "End" asks for a second tap within 4 s. */
-export function twoTap(b: HTMLButtonElement, then: () => void, ask = 'Tap again to end the night') {
-  if (b.dataset.armed) {
-    delete b.dataset.armed;
-    b.textContent = b.dataset.label ?? 'End';
-    then();
-    return;
-  }
-  b.dataset.label = b.textContent ?? '';
-  b.dataset.armed = '1';
-  b.textContent = ask;
-  window.setTimeout(() => {
-    if (!b.dataset.armed) return;
-    delete b.dataset.armed;
-    b.textContent = b.dataset.label ?? 'End';
-  }, 4000);
-}
-
-/** innerHTML only when it changed (keeps focus, scroll and running animations elsewhere). */
-export function patch(e: HTMLElement | null, html: string) {
-  if (!e) return;
-  const k = e as HTMLElement & { _h?: string };
-  if (k._h === html) return;
-  k._h = html;
-  e.innerHTML = html;
-}
-
-/** Live countdown text: [data-cd="Results in {n}"] (+ data-wait shown while the count hasn't started). */
-function tick(root: ParentNode) {
-  for (const c of root.querySelectorAll<HTMLElement>('[data-cd]')) {
-    const n = clock.ends === null ? null : countdownSecs(clock.ends, clock.ms);
-    const t = n === null ? (c.dataset.wait ?? '') : c.dataset.cd!.replace('{n}', String(n));
-    if (c.textContent !== t) c.textContent = t;
-  }
 }
 
 // ---------- the view ----------
@@ -216,7 +198,8 @@ function idleScreen(): Screen {
   const page = el('div', 'mn-screen');
   page.dataset.screen = 'idle';
   page.innerHTML = `<div class="mn-head"><span class="kick ink">MOVIE NIGHT</span><h2>The bracket game</h2>
-      <p class="sub">Everyone picks films in secret, they face off two at a time, and the last one standing is tonight’s film.</p></div>
+      <p class="sub">Secret picks, head to head, one winner.</p></div>
+    <p>Everyone picks films in secret, they face off two at a time, and the last one standing is tonight’s film.</p>
     <div class="mn-box"><div class="mn-join">${nameField('mn-name0')}
       <button type="button" class="btn big gold" data-act="open">Open the lobby</button>
       <p class="mn-why">You’ll be the host. Others join from their own Jamfin panel. The TV stays as it is until the end.</p></div></div>
@@ -231,27 +214,33 @@ function idleScreen(): Screen {
 // ---------- lobby ----------
 
 const LADDER: (NightMaxRating | null)[] = ['G', 'PG', 'PG-13', 'R', null];
-const LENGTHS: [number | null, string][] = [
-  [null, 'Any'],
-  [90, 'Up to 1 h 30'],
-  [120, 'Up to 2 h'],
-  [150, 'Up to 2 h 30'],
-  [180, 'Up to 3 h'],
-];
-const lengthLabel = (m: number | null) => LENGTHS.find((l) => l[0] === m)?.[1] ?? `Up to ${m} min`;
+
+/** The host's settings (inside the settings sheet). */
+function settingsHtml(v: NightView): string {
+  const f = v.filters;
+  return `<button type="button" class="mn-row" data-act="theme" aria-haspopup="dialog"><span class="lab">Theme</span><span class="val">${esc(themeName(v.theme))}</span></button>
+    <div class="mn-row mn-flat"><span class="lab">Max age rating</span></div>
+    <div class="mn-ladder" role="group" aria-label="Max age rating">${LADDER.map((r) => `<button type="button" data-rating="${r ?? ''}" aria-pressed="${f.maxRating === r}">${r ?? 'Any'}</button>`).join('')}</div>
+    <div class="mn-row"><span class="lab">Unwatched only</span>${switchHtml(f.unwatchedOnly, 'Unwatched only', 'data-act="unwatched"')}</div>
+    <button type="button" class="mn-row" data-act="length" aria-haspopup="menu"><span class="lab">Max length</span><span class="val">${esc(lengthLabel(f.maxMinutes))}</span></button>
+    <div class="mn-row"><span class="lab">Picks per player</span><span class="stepper">
+      <button type="button" class="sbtn" data-act="fewer" aria-label="Fewer picks" ${v.picksEach <= 1 ? 'disabled' : ''}>−</button><span class="sval" aria-live="polite">${v.picksEach}</span><button type="button" class="sbtn" data-act="more" aria-label="More picks" ${v.picksEach >= 5 ? 'disabled' : ''}>+</button></span></div>`;
+}
 
 function lobbyScreen(): Screen {
   const page = el('div', 'mn-screen');
   page.dataset.screen = 'lobby';
   page.innerHTML = `<div class="mn-head" data-s="head"></div>
     <div class="mn-lobby">
-      <div><div data-s="mine"></div><div class="mn-box" data-s="settings"></div></div>
+      <div><div data-s="mine"></div><div data-s="settings"></div></div>
       <div><div class="mn-box" data-s="players"></div><div class="mn-actions" data-s="host"></div></div>
     </div>
     <p class="quiet" data-p="msg" role="status"></p>`;
   const $ = (k: string) => page.querySelector<HTMLElement>(`[data-s=${k}]`);
   const msg = page.querySelector<HTMLElement>('[data-p=msg]')!;
   let nv: NightView | null = null;
+  /** The open settings sheet (host), patched on every view. */
+  let settings: { scrim: HTMLElement; body: HTMLElement; close(): void } | null = null;
   const run = async (m: { type: string; [k: string]: unknown }) => {
     const err = await nightSend(m);
     if (err) quiet(msg, err);
@@ -261,63 +250,82 @@ function lobbyScreen(): Screen {
     nv = v;
     const me = v.me;
     const host = !!me?.host;
-    const f = v.filters;
-    patch($('head'), `<span class="kick ink">MOVIE NIGHT · LOBBY</span><h2>The lobby is open</h2>
-      <p class="sub">Pick ${v.picksEach === 1 ? '1 film' : `${v.picksEach} films`} each. Nobody sees the picks until the reveal.</p>`);
-    // own picks, or the join card
+    patch($('head'), head(v, 'The lobby is open', `Pick ${v.picksEach === 1 ? '1 film' : `${v.picksEach} films`} each. Nobody sees the picks until the reveal.`));
+    // the player's own next action first: pick, or the picks are in, or join
     if (me) {
       const n = me.picks.length;
       const done = n >= v.picksEach;
-      patch($('mine'), `<div class="mn-box"><span class="kick">YOUR PICKS · ${n} OF ${v.picksEach}</span>
-        ${me.picks.map((p) => `<div class="mn-row"><span class="lab">${esc(p.title)}</span><span class="val">${esc(p.year ?? '')}</span></div>`).join('')}
-        <div class="mn-join"><a class="btn big ${done ? '' : 'gold'}" href="${href('night', 'pick')}" data-testid="night-pick">${done ? 'Change my picks' : n ? 'Pick more films' : 'Pick films'}</a></div></div>`);
+      patch($('mine'), done
+        ? `<div class="mn-next done" data-testid="night-next"><div class="mn-next-t"><span class="big">Your picks are in</span>
+             <span class="dim">${esc(me.picks.map((p) => p.title).join(' · '))}</span></div>
+             <a class="btn" href="${href('night', 'pick')}" data-testid="night-pick">Change</a></div>`
+        : `<div class="mn-next" data-testid="night-next"><a class="btn big gold" href="${href('night', 'pick')}" data-testid="night-pick">Pick films <span class="num">(${n} of ${v.picksEach})</span></a></div>`);
     } else {
       const full = v.players.length >= v.maxPlayers;
       patch($('mine'), `<div class="mn-box"><span class="kick">JOIN TONIGHT</span><div class="mn-join">
         ${full ? '<p>The night is full.</p>' : `${nameField('mn-name1')}<button type="button" class="btn big gold" data-act="join">Join the night</button>`}</div></div>`);
     }
-    // settings: buttons for the host, values for everyone else
-    const row = (act: string, label: string, val: string, hint = '') =>
-      host
-        ? `<button type="button" class="mn-row" data-act="${act}"${act === 'length' ? ' aria-haspopup="menu"' : act === 'theme' ? ' aria-haspopup="dialog"' : ''}><span class="lab">${label}${hint ? `<small>${hint}</small>` : ''}</span><span class="val">${esc(val)}</span></button>`
-        : `<div class="mn-row"><span class="lab">${label}</span><span class="val">${esc(val)}</span></div>`;
-    patch($('settings'), `<span class="kick">${host ? 'TONIGHT · YOU’RE THE HOST' : 'TONIGHT'}</span>
-      ${row('theme', 'Theme', themeName(v.theme), host ? 'Tap to change' : '')}
-      ${
-        host
-          ? `<div class="mn-row" style="border-bottom:0"><span class="lab">Max age rating</span></div>
-             <div class="mn-ladder" role="group" aria-label="Max age rating">${LADDER.map((r) => `<button type="button" data-rating="${r ?? ''}" aria-pressed="${f.maxRating === r}">${r ?? 'Any'}</button>`).join('')}</div>`
-          : row('', 'Max age rating', f.maxRating ?? 'Any')
-      }
-      ${host ? `<div class="mn-row"><span class="lab">Unwatched only</span>${switchHtml(f.unwatchedOnly, 'Unwatched only', 'data-act="unwatched"')}</div>` : row('', 'Unwatched only', f.unwatchedOnly ? 'Yes' : 'No')}
-      ${row('length', 'Max length', lengthLabel(f.maxMinutes))}
-      ${
-        host
-          ? `<div class="mn-row"><span class="lab">Picks per player</span><span class="stepper">
-              <button type="button" class="sbtn" data-act="fewer" aria-label="Fewer picks" ${v.picksEach <= 1 ? 'disabled' : ''}>−</button><span class="sval" aria-live="polite">${v.picksEach}</span><button type="button" class="sbtn" data-act="more" aria-label="More picks" ${v.picksEach >= 5 ? 'disabled' : ''}>+</button></span></div>`
-          : row('', 'Picks per player', String(v.picksEach))
-      }`);
+    // tonight's settings in one row; the host opens the sheet
+    patch($('settings'), host
+      ? `<button type="button" class="mn-sum" data-act="settings" aria-haspopup="dialog" data-testid="night-settings"><span class="kick">TONIGHT · YOU’RE THE HOST</span><span class="v">${esc(settingsSummary(v))}</span><span class="go" aria-hidden="true">›</span></button>`
+      : `<div class="mn-sum"><span class="kick">TONIGHT</span><span class="v">${esc(settingsSummary(v))}</span></div>`);
+    if (settings) {
+      if (host) patch(settings.body, settingsHtml(v));
+      else settings.close();
+    }
     const ready = v.players.filter((p) => p.ready).length;
     patch($('players'), `<span class="kick">PLAYERS · ${v.players.length} OF ${v.maxPlayers}${v.players.length ? ` · ${ready} READY` : ''}</span>
       ${v.players.map((p) => playerRow(p, v, { remove: host && p.kind === 'guest' })).join('') || '<div class="mn-row"><span class="lab dim">Nobody has joined yet.</span></div>'}`);
     patch($('host'), host
       ? `<button type="button" class="btn big gold" data-act="start" ${v.canStart ? '' : 'disabled'}>Start the night</button>
-         <p class="mn-why" data-testid="start-why">${v.canStart ? 'Or wait: it starts by itself when everyone has all their picks.' : 'Start needs at least 2 different films picked. It also starts by itself when everyone has all their picks.'}</p>
-         <button type="button" class="btn" data-act="invite" aria-haspopup="dialog">Invite a guest</button>
-         <button type="button" class="btn" data-act="end">End the night</button>`
+         <p class="mn-why" data-testid="start-why">${v.canStart ? 'Or wait: it starts by itself when everyone has all their picks.' : 'Needs 2 different films. Starts by itself when everyone has picked.'}</p>
+         <div class="mn-two"><button type="button" class="btn" data-act="invite" aria-haspopup="dialog">Invite a guest</button>
+         <button type="button" class="btn" data-act="end">End the night</button></div>`
       : me
         ? '<p class="mn-why">The host starts the night. It also starts by itself when everyone has all their picks.</p>'
         : '');
   };
 
-  page.addEventListener('click', (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act],button[data-rating]');
+  const openSettings = () => {
+    if (!nv || settings) return;
+    const prev = document.activeElement as HTMLElement | null;
+    const scrim = el('div', 'mn-scrim');
+    scrim.dataset.testid = 'night-settings-sheet';
+    scrim.innerHTML = `<div class="mn-sheet" role="dialog" aria-modal="true" aria-label="Tonight’s settings">
+      <div class="mn-sheet-h"><h2 class="kick">TONIGHT’S SETTINGS</h2><button type="button" class="btn" data-close>Done</button></div>
+      <div class="mn-sheet-b mn-settings"></div></div>`;
+    const body = scrim.querySelector<HTMLElement>('.mn-settings')!;
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('.mn-scrim[data-testid=night-sheet], .menu')) close();
+    };
+    const close = () => {
+      scrim.remove();
+      document.removeEventListener('keydown', key);
+      settings = null;
+      prev?.focus();
+    };
+    scrim.addEventListener('click', (e) => {
+      const t = e.target as HTMLElement;
+      if (t === scrim || t.closest('[data-close]')) return close();
+      act(t);
+    });
+    document.addEventListener('keydown', key);
+    settings = { scrim, body, close };
+    patch(body, settingsHtml(nv));
+    document.body.append(scrim);
+    scrim.querySelector<HTMLElement>('[data-close]')?.focus();
+  };
+
+  const act = (t: HTMLElement) => {
+    const b = t.closest<HTMLButtonElement>('button[data-act],button[data-rating]');
     if (!b || !nv) return;
     if (b.dataset.rating !== undefined) return void run({ type: 'night2.host.filters', filters: { maxRating: (b.dataset.rating || null) as NightMaxRating | null } });
     const v = nv;
     switch (b.dataset.act) {
       case 'join':
         return void join(page, b);
+      case 'settings':
+        return openSettings();
       case 'theme':
         return void themeSheet(v, run);
       case 'unwatched':
@@ -338,8 +346,9 @@ function lobbyScreen(): Screen {
       case 'remove':
         return twoTap(b, () => void run({ type: 'night2.host.remove', playerId: b.dataset.player! }), 'Tap again to take them out');
     }
-  });
-  return { kind: 'lobby', el: page, update };
+  };
+  page.addEventListener('click', (e) => act(e.target as HTMLElement));
+  return { kind: 'lobby', el: page, update, dispose: () => settings?.close() };
 }
 
 async function themeSheet(nv: NightView, run: (m: { type: string; [k: string]: unknown }) => Promise<void>) {

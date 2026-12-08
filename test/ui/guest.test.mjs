@@ -46,6 +46,12 @@ after(async () => {
   if (webDir) rmSync(webDir, { recursive: true, force: true });
 });
 
+// With JAMFIN_UX_SHOTS=<dir> the guest screens are saved there (390 night).
+const shot = async (page, name) => {
+  if (!process.env.JAMFIN_UX_SHOTS) return;
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(process.env.JAMFIN_UX_SHOTS, `${name}.png`) });
+};
 const control = async (op) => (await fetch(`${info.control}/${op}`, { method: 'POST' })).json();
 
 test('a guest joins, picks, keeps the seat on reload, votes and sees the champion', async () => {
@@ -60,6 +66,7 @@ test('a guest joins, picks, keeps the seat on reload, votes and sees the champio
   await page.getByRole('heading', { name: 'Join movie night' }).waitFor();
   // The house look: theme tokens + bundled fonts load from /j/.
   assert.equal(await page.evaluate(() => document.documentElement.dataset.mode), 'night');
+  await shot(page, 'guest-join-390-night');
   await page.getByLabel('Your name').fill('Juno');
   await page.getByRole('button', { name: 'Join' }).click();
   await page.getByRole('heading', { name: 'Pick 2 more films' }).waitFor();
@@ -76,6 +83,7 @@ test('a guest joins, picks, keeps the seat on reload, votes and sees the champio
   await page.getByRole('searchbox', { name: /Search/ }).fill('');
   await page.locator('.g-film[data-film="demo-lantern"]').click();
   await page.getByRole('heading', { name: 'Your picks are in' }).waitFor();
+  await shot(page, 'guest-lobby-390-night');
   assert.deepEqual((await control('state')).players, [{ name: 'Juno', picks: ['demo-glass', 'demo-lantern'], vote: null }]);
 
   // Reload: the seat cookie brings the same seat back (no second player, no name entry).
@@ -84,15 +92,21 @@ test('a guest joins, picks, keeps the seat on reload, votes and sees the champio
   assert.equal((await control('state')).players.length, 1);
 
   await control('match');
-  await page.getByRole('heading', { name: 'Which one tonight?' }).waitFor();
-  await page.getByRole('button', { name: 'Vote B' }).click();
-  await page.locator('button[data-side="1"][aria-pressed="true"]').waitFor();
+  // The match is the panel's own screen (web/src/night/game.ts), without the host strip and trailers.
+  await page.locator('.nightv [data-screen=match]').waitFor();
+  assert.equal(await page.locator('[data-testid=night-host], [data-testid^=trailer]').count(), 0);
+  await page.locator('[data-vote="1"]').click();
+  await page.locator('[data-vote="1"][aria-pressed="true"]').waitFor();
+  await shot(page, 'guest-match-390-night');
   assert.equal((await control('state')).players[0].vote, 1);
 
   await control('champion');
+  await page.locator('.nightv [data-screen=champion]').waitFor();
   await page.getByText('Tonight’s film').waitFor();
   await page.getByRole('heading', { name: 'The Lantern Keeper' }).waitFor();
   assert.equal(await page.getByRole('button', { name: /Play/ }).count(), 0, 'no Play on the TV for guests');
+  assert.equal(await page.locator('[data-testid=night-jellyfin]').count(), 0, 'no Open in Jellyfin for guests');
+  await shot(page, 'guest-champion-390-night');
 
   await control('end');
   await page.getByRole('heading', { name: 'This movie night is over' }).waitFor();

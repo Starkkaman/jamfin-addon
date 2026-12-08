@@ -332,6 +332,14 @@ export async function startGuestServer(opts: GuestServerOptions): Promise<GuestS
         c.ws.close(4000, 'ended');
         return;
       }
+      if (!view.me) {
+        // The host took this guest out: say so once, forget the seat (a reload asks for a name, and the engine
+        // refuses this seat again with `gone`).
+        if (c.seatKey) seatMap(c.link).delete(c.seatKey);
+        unbind(c);
+        send(c, { type: 'guest.out' });
+        return;
+      }
       send(c, { type: 'night2', view });
     });
   };

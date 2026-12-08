@@ -30,6 +30,8 @@ export interface HubDeps {
   nightAccess?(haUserId: string, deviceName: string): NightAccess;
   /** Fires an HA event (movie night phases). */
   fireEvent?(eventType: string, data: Record<string, unknown>): Promise<unknown>;
+  /** The Jellyfin server's base URL (the TV's reported server, else the jellyfin_url option): Open in Jellyfin. */
+  jellyfinUrl?(): string | null;
   /** Engine clock/timers/RNG (tests). */
   nightEngine?: ConstructorParameters<typeof NightRoom>[0]['engine'];
 }
@@ -233,6 +235,15 @@ export class Hub {
     }
   }
 
+  /** night2.jellyfin (HA users only; the guest listener never forwards it): the champion on the Jellyfin web app. */
+  private jellyfinLink(userId: string): { ok: true; data: { url: string } } | { ok: false; code: string; error: string } {
+    const champ = this.nightRoom.view(userId).champion;
+    if (!champ) return { ok: false, code: 'not_now', error: 'No champion yet.' };
+    const base = this.deps.jellyfinUrl?.()?.replace(/\/+$/, '');
+    if (!base) return { ok: false, code: 'no_server', error: 'No Jellyfin server known.' };
+    return { ok: true, data: { url: `${base}/web/#/details?id=${encodeURIComponent(champ.film.id)}` } };
+  }
+
   private reply(b: Browser, id: Id, result: { ok: true; data?: unknown } | { ok: false; code: string; error: string }) {
     if (id !== undefined) this.send(b, { type: 'result', id, ...result });
   }
@@ -248,6 +259,7 @@ export class Hub {
     if (msg.type.startsWith('night2.')) {
       log.debug(`${msg.type} by ${b.user.id}`);
       const viewer = { id: b.user.id, name: b.name };
+      if (msg.type === 'night2.jellyfin') return this.reply(b, id, this.jellyfinLink(viewer.id));
       const extra = this.nightCommand ? await this.nightCommand(viewer, msg) : null;
       return this.reply(b, id, extra ?? (await this.nightRoom.command(viewer, msg)));
     }

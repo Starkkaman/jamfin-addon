@@ -94,15 +94,24 @@ colour** or **Warm white**) and the brightness. Jamfin drives the light; the pan
 
 ## Movie night
 
-Jamfin's movie night lets the household pick a film together, tournament style.
+Movie night is a game for the household, played in the panel: everyone picks films in secret, they face off two at a
+time, and the last one standing is tonight's film. The TV does nothing until the end.
 
-- **Host:** open **Movie night**, pick a theme, the films per player (1–5), an optional maximum rating and length,
-  and **Unwatched only** if you like, then **Open the lobby on <TV>**. The host (and any Home Assistant admin) gets
-  the host keys: **Reveal**, **Show now**, **Revote**, **Pause** / **Resume**, **Flip the coin** on a tie, and
-  **End**. When a champion is crowned, **Play it on the TV**.
-- **Join:** everyone else opens **Movie night** in their own panel and taps **Join**: Jamfin's join page opens in a
-  new tab with their Home Assistant name and a colour. Visitors without Home Assistant scan the QR code on the TV.
-- During a match each side has a **Trailer** button that plays that trailer on the TV.
+- **Host:** open **Movie night** and tap **Open the lobby**. You are the host. Tonight's settings sit on one line
+  ("Anything · any rating · any length · 2 picks each"): tap it to change the theme, the maximum age rating, the
+  maximum length, **Unwatched only** and the picks per player (1–5).
+- **Join:** everyone else opens **Movie night** in their own panel and taps **Join the night** (their Home Assistant
+  name, which they can change).
+- **Pick:** tap **Pick films** and choose from the films that fit tonight. Nobody sees anyone's picks until the
+  reveal. The night starts by itself when everyone has all their picks, or the host taps **Start the night**.
+- **Play:** the picks flip over, then the bracket. In each match everyone votes on their own phone and can change
+  their vote until the countdown ends. Players who closed the panel for a while count as away and don't hold up the
+  vote. A tie goes to a coin flip. The host has **Show now**, **Flip now** and **End**.
+- **Champion:** any Home Assistant player can tap **Play on the TV** (the TV switches on and Jamfin plays it as
+  usual) or **Open in Jellyfin** (the film in the Jellyfin web app: the server the TV reports, or the **Jellyfin
+  server URL** option).
+- Each step fires the Home Assistant event `jamfin_addon_movienight` with `phase` (and, for the champion,
+  `jellyfin_item_id` and `title`), for automations such as dimming the lights.
 
 ### Movie night guests (no Home Assistant account)
 
@@ -112,13 +121,23 @@ fit tonight's theme and filters (no library, no Home Assistant, no Jellyfin). Gu
 the champion; they can't play anything on the TV.
 
 Set-up (once):
-1. The add-on listens for guests on port **8098** (Network section; you can change the host port or turn it off).
-2. On your reverse proxy, give it a public https address and forward **only paths under `/j/`** to that port, with
-   websockets on. Add `X-Forwarded-For` and `X-Forwarded-Proto`.
-3. Put that address in **Movie night guest address**, and the proxy's address in **Guest proxy address**. Restart.
+1. **Guest port.** The add-on listens for guests on port **8098** (Configuration → Network; you can change the host
+   port, or clear it to turn guests off). This port is outside Home Assistant's login: it serves only the guest page,
+   tonight's posters and the game, never the panel.
+2. **Reverse proxy.** On your reverse proxy (for example Nginx Proxy Manager, Caddy or Traefik), give it a public
+   https address and forward **only paths under `/j/`** to `<Home Assistant address>:8098`, with websockets on. Add
+   the `X-Forwarded-For` and `X-Forwarded-Proto` headers.
+3. **`guest_base_url`** (**Movie night guest address**): that public address, for example
+   `https://night.example.com` (no path). Links are made from it; empty = no guest links.
+4. **`guest_trusted_proxy`** (**Guest proxy address**): the address your reverse proxy connects to the add-on from
+   (its address on your network). Only then does the add-on read the guest's own address from
+   `X-Forwarded-For` (for the join limits); without it every guest counts as the proxy.
+5. Restart the add-on. In the lobby the host now has **Invite a guest**: a QR code and the link with **Copy**.
 
 Links hold a long random secret. Anyone with the link can join until it ends, so share it only with your guests.
-Joins are rate-limited, and a guest's browser keeps its seat on reload.
+Joins are rate-limited, and a guest's browser keeps its seat on reload. A guest the host takes out stays out for the
+night. Guests see the same game screens as everyone else, without the host keys, trailers, Play on the TV or Open in
+Jellyfin.
 
 ## Troubleshooting
 
