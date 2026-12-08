@@ -46,15 +46,16 @@ export const pickedBy = (e: NightEntryView | null | undefined) => (e && e.picked
 export const initial = (s: string) => esc((s.trim()[0] ?? '?').toUpperCase());
 
 /** Player row: avatar, name, Host tag, picks as dots (counts only), away / ready / voted note. */
-export function playerRow(p: NightPlayerView, nv: NightView, opts: { votes?: boolean } = {}): string {
+export function playerRow(p: NightPlayerView, nv: NightView, opts: { votes?: boolean; remove?: boolean } = {}): string {
   const me = nv.me?.id === p.id;
   const dots = Array.from({ length: nv.picksEach }, (_, i) => `<i class="${i < p.picks ? 'on' : ''}"></i>`).join('');
   const note = p.away ? 'Away' : opts.votes ? (p.voted ? 'Voted' : 'Deciding') : p.ready ? 'Ready' : '';
   return `<div class="mn-player${p.away ? ' away' : ''}" data-player="${esc(p.id)}">
     <i class="av" style="background:${avatarColour(p.id)}" aria-hidden="true">${initial(p.name)}</i>
-    <span class="pname">${esc(p.name)}${me ? ' <span class="dim">(you)</span>' : ''}${p.host ? '<span class="mn-tag">HOST</span>' : ''}</span>
+    <span class="pname">${esc(p.name)}${me ? ' <span class="dim">(you)</span>' : ''}${p.host ? '<span class="mn-tag">HOST</span>' : ''}${p.kind === 'guest' ? '<span class="mn-tag guest">GUEST</span>' : ''}</span>
     ${opts.votes ? '' : `<span class="mn-dots" role="img" aria-label="${p.picks} of ${nv.picksEach} picked">${dots}</span>`}
     ${note ? `<span class="pnote">${note}</span>` : ''}
+    ${opts.remove ? `<button type="button" class="btn mn-out" data-act="remove" data-player="${esc(p.id)}" aria-label="Take ${esc(p.name)} out">Take out</button>` : ''}
   </div>`;
 }
 

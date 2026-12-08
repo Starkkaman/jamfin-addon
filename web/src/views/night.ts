@@ -8,6 +8,7 @@ import '../night.css';
 import { el, esc } from '../dom';
 import { menu } from '../menu';
 import { browserScreen } from '../night/browser';
+import { inviteGuest } from '../night/invite';
 import { bracketScreen, championScreen, matchScreen } from '../night/game';
 import { countdownSecs, NIGHT_MESSAGES, nightError, playerRow, sheet, themeName, toast } from '../night/parts';
 import { quiet, switchHtml } from '../remote';
@@ -83,7 +84,7 @@ export async function nightSend(msg: { type: string; [k: string]: unknown }): Pr
 }
 
 /** "End" asks for a second tap within 4 s. */
-export function twoTap(b: HTMLButtonElement, then: () => void) {
+export function twoTap(b: HTMLButtonElement, then: () => void, ask = 'Tap again to end the night') {
   if (b.dataset.armed) {
     delete b.dataset.armed;
     b.textContent = b.dataset.label ?? 'End';
@@ -92,7 +93,7 @@ export function twoTap(b: HTMLButtonElement, then: () => void) {
   }
   b.dataset.label = b.textContent ?? '';
   b.dataset.armed = '1';
-  b.textContent = 'Tap again to end the night';
+  b.textContent = ask;
   window.setTimeout(() => {
     if (!b.dataset.armed) return;
     delete b.dataset.armed;
@@ -298,10 +299,11 @@ function lobbyScreen(): Screen {
       }`);
     const ready = v.players.filter((p) => p.ready).length;
     patch($('players'), `<span class="kick">PLAYERS · ${v.players.length} OF ${v.maxPlayers}${v.players.length ? ` · ${ready} READY` : ''}</span>
-      ${v.players.map((p) => playerRow(p, v)).join('') || '<div class="mn-row"><span class="lab dim">Nobody has joined yet.</span></div>'}`);
+      ${v.players.map((p) => playerRow(p, v, { remove: host && p.kind === 'guest' })).join('') || '<div class="mn-row"><span class="lab dim">Nobody has joined yet.</span></div>'}`);
     patch($('host'), host
       ? `<button type="button" class="btn big gold" data-act="start" ${v.canStart ? '' : 'disabled'}>Start the night</button>
          <p class="mn-why" data-testid="start-why">${v.canStart ? 'Or wait: it starts by itself when everyone has all their picks.' : 'Start needs at least 2 different films picked. It also starts by itself when everyone has all their picks.'}</p>
+         <button type="button" class="btn" data-act="invite" aria-haspopup="dialog">Invite a guest</button>
          <button type="button" class="btn" data-act="end">End the night</button>`
       : me
         ? '<p class="mn-why">The host starts the night. It also starts by itself when everyone has all their picks.</p>'
@@ -331,6 +333,10 @@ function lobbyScreen(): Screen {
         return void run({ type: 'night2.host.start' });
       case 'end':
         return twoTap(b, () => void run({ type: 'night2.host.end' }));
+      case 'invite':
+        return void inviteGuest((t) => quiet(msg, t));
+      case 'remove':
+        return twoTap(b, () => void run({ type: 'night2.host.remove', playerId: b.dataset.player! }), 'Tap again to take them out');
     }
   });
   return { kind: 'lobby', el: page, update };

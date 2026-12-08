@@ -170,3 +170,11 @@
   .mn-coin .c,.mn-coin .c.to-a,.mn-coin .c.to-b{animation:none}
   .mn-coin .c.to-b{transform:rotateY(180deg)}
 }
+
+/* guests: tag, take out, the invite sheet (QR on white so phones can scan it in day and night) */
+.mn-tag.guest{background:transparent;color:var(--fg);box-shadow:inset 0 0 0 1px var(--line2)}
+.mn-out{min-height:44px;padding:0 10px;font-size:13px}
+.mn-invite{padding:14px;gap:10px;align-items:center;text-align:center}
+.mn-qr{width:min(240px,64vw);height:auto;display:block}
+.mn-link{display:flex;gap:6px;width:100%}
+.mn-link input{font:500 13px/1 var(--mono);min-width:0;flex:1}

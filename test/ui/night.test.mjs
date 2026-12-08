@@ -122,6 +122,8 @@ function fixtureNight({ joined = false, phase = 'idle' } = {}) {
       case 'night2.vote': st.vote = m.side; others[0].voted = true; st.match = { ...st.match, voted: 2 }; return ok();
       case 'night2.host.show': case 'night2.host.flip': show(); return ok();
       case 'night2.host.end': st.phase = 'idle'; inNight = false; return ok();
+      case 'night2.host.guestlink': return ok({ url: 'http://guest.invalid/j/demo-one-night-token', expiresAt: new Date(Date.now() + 3 * 3600e3).toISOString() });
+      case 'night2.host.remove': others.splice(others.findIndex((o) => o.id === m.playerId), 1); return ok();
       default: return { ok: false, code: 'bad_request', error: m.type };
     }
   }
@@ -259,6 +261,9 @@ describe('movie night (night2)', () => {
     await page.locator('.mn-m.now').waitFor();
     await shot(page, 'reveal-390-night');
     await layoutBad(page, 'reveal');
+    await page.locator('.mn-bracket').scrollIntoViewIfNeeded();
+    await shot(page, 'bracket-390-night');
+    await layoutBad(page, 'bracket');
 
     // match: vote A, change to B; "N of M voted"; trailer link plays on this device
     await page.locator('[data-act=show]').click();
@@ -327,6 +332,30 @@ describe('movie night (night2)', () => {
     await page.locator('[data-testid=night-pick]').waitFor();
     assert.equal(fx.sent.find((m) => m.type === 'night2.join').name, 'Bram B');
     assert.equal(await page.locator('[data-act=start]').count(), 0, 'not the host: no Start');
+    assert.deepEqual(errors, []);
+    await close();
+  });
+
+  test('host: Invite a guest shows a QR + the link with Copy; a guest can be taken out', async () => {
+    const { page, errors, fx, close } = await open();
+    await page.locator('[data-act=open]').click();
+    await screen(page, 'lobby');
+    await page.locator('[data-player=p3] .mn-tag.guest').waitFor();
+    await page.locator('[data-act=invite]').click();
+    await page.locator('[data-testid=night-invite] svg.mn-qr').waitFor();
+    assert.equal(await page.locator('#mn-guest-url').inputValue(), 'http://guest.invalid/j/demo-one-night-token');
+    assert.match(await page.locator('[data-testid=night-invite]').textContent(), /Works tonight only · ends \d/);
+    await page.locator('[data-testid=night-invite] [data-act=copy]').click();
+    await page.locator('[data-testid=night-invite] [data-p=copied]', { hasText: /Copied|Select the link/ }).waitFor();
+    await shot(page, 'invite-390-night');
+    await layoutBad(page, 'invite');
+    await page.locator('[data-testid=night-invite] [data-close]').click();
+    assert.equal(await page.locator('[data-testid=night-invite]').count(), 0);
+    assert.equal(await page.locator('[data-player=p2] [data-act=remove]').count(), 0, 'HA players have no Take out');
+    await page.locator('[data-player=p3] [data-act=remove]').click();
+    await page.locator('[data-player=p3] [data-act=remove]', { hasText: 'Tap again' }).click();
+    await page.locator('[data-player=p3]').waitFor({ state: 'detached' });
+    assert.equal(fx.sent.find((m) => m.type === 'night2.host.remove').playerId, 'p3');
     assert.deepEqual(errors, []);
     await close();
   });
