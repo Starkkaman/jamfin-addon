@@ -1,369 +1,348 @@
-// #/night Movie night (gold accent). No night running: the setup (theme, films per player, max rating, max length,
-// unwatched only, who's home) → "Open the lobby on <TV>" (night.start). A night running: its live phase from the
-// TV's state (lobby, reveal, match / countdown / tie, bracket, champion) with the host keys (night.control; shown
-// to admins and the host only). "Join on this phone" asks night.join and opens the join URL in a new tab: the URL
-// is never put in the page, never stored.
-import { el, esc, sized } from '../dom';
+// #/night Movie night, played in the add-on (night2.*; the TV is never controlled during the game). The server
+// pushes one NightView per viewer on every change; this view picks the screen from its phase and patches it:
+// idle (open a lobby) · lobby (theme, host filters, players, Start / End, join) · #/night/pick the film browser ·
+// bracket (the picks flip over, then the bracket) · match / countdown / tie / reveal (one screen: vote, result,
+// coin flip) · champion (Play on the TV). The latest view and the heartbeat live at module level, so a trailer on
+// this device (#/trailer/<id>) doesn't make the player go away.
+import '../night.css';
+import { el, esc } from '../dom';
 import { menu } from '../menu';
-import { playOnTv } from '../play';
+import { browserScreen } from '../night/browser';
+import { bracketScreen, championScreen, matchScreen } from '../night/game';
+import { countdownSecs, NIGHT_MESSAGES, nightError, playerRow, sheet, themeName, toast } from '../night/parts';
 import { quiet, switchHtml } from '../remote';
-import type { View } from '../router';
-import { avatarColour } from '../shell';
-import type { AccountList, NightFilm, NightJoin, NightPlayer, TvState } from '../types';
+import { go, href, type Route, type View } from '../router';
+import type { NightMaxRating, NightThemesReply, NightView } from '../types';
 import { onMessage, request, session } from '../ws';
 
-const RATINGS = ['any', 'G', 'PG', 'PG-13', 'R', 'NC-17'];
-/** [maxMinutes (0 = any), menu label, value shown]. */
-const LENGTHS: [number, string, string][] = [
-  [0, 'Any', 'ANY'],
-  [90, 'Up to 1 h 30 min', '1H 30M'],
-  [120, 'Up to 2 h', '2H'],
-  [150, 'Up to 2 h 30 min', '2H 30M'],
-  [180, 'Up to 3 h', '3H'],
-];
-/** When the TV lists no themes: presets + free text. */
-const PRESETS = ['Comfort films', 'Feel-good', 'Family', 'Classics', 'Something new'];
-
-const NIGHT_MESSAGES: Record<string, string> = {
-  forbidden: 'Only the host or an admin can run the movie night.',
-  no_lobby: 'No movie night is open to join.',
-  not_in_foreground: 'Jamfin isn’t open on the TV. Open it on the TV and try again.',
-  offline: 'The TV is off or Jamfin isn’t running.',
-  no_tv: 'No Jamfin TV found in Home Assistant.',
-  disconnected: 'Not connected to the add-on. Try again in a moment.',
-};
-const nightError = (code: string, error: string) => NIGHT_MESSAGES[code] ?? (error || 'The TV couldn’t do that.');
-
-interface Setup {
-  theme: string | null;
-  free: string;
-  picks: number;
-  rating: string;
-  minutes: number;
-  unwatched: boolean;
-}
-const setup: Setup = { theme: null, free: '', picks: 2, rating: 'any', minutes: 0, unwatched: false };
-/** TV id where this browser opened the current night (it hosts; memory only). */
-let hostedHere: string | null = null;
-
-const initial = (s: string) => esc((s.trim()[0] ?? '?').toUpperCase());
-const mmss = (ms: number) => {
-  const t = Math.max(0, Math.ceil(ms / 1000));
-  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
-};
-
-function mayHost(tv: TvState): boolean {
-  const u = session.user;
-  if (!u) return false;
-  if (u.isAdmin || hostedHere === tv.id) return true;
-  return !!(tv.night.host && u.jellyfinName && tv.night.host === u.jellyfinName);
+export interface Screen {
+  kind: string;
+  el: HTMLElement;
+  update(nv: NightView): void;
+  dispose?(): void;
 }
 
-export function nightView(): View {
-  const root = el('div', 'nightv');
-  let people: { name: string; note: string; id: string }[] | null = null;
-  let phaseSig = '';
+// ---------- module state: the latest view, the countdown clock, the heartbeat ----------
 
-  const loadPeople = async () => {
-    const u = session.user;
-    if (!u) return;
-    const own = { id: u.id, name: u.name, note: 'You · host' };
-    if (!u.isAdmin) {
-      people = [own];
-    } else {
-      const r = await request({ type: 'account.list' });
-      if (r.ok) {
-        const list = r.data as AccountList;
-        people = [own, ...list.users.filter((x) => x.id !== u.id).map((x) => ({ id: x.id, name: x.name, note: x.linked ? 'Home · linked' : 'Home · not linked' }))];
-      } else people = [own];
-    }
-    if (!session.tv || session.tv.night.phase === 'idle') render(true);
-  };
+let latest: NightView | null = null;
+/** performance.now() when the current countdown fires (null = none / paused). */
+export const clock: { ends: number | null; ms: number } = { ends: null, ms: 0 };
+const viewSubs = new Set<() => void>();
+/** Why the first view didn't come (the add-on refused night2.view). */
+let viewError: string | null = null;
+let droppedSig = '';
+let started = false;
 
-  const render = (force = false) => {
-    const tv = session.tv;
-    const live = !!tv && tv.night.phase !== 'idle';
-    if (!live) {
-      if (tv && hostedHere === tv.id) hostedHere = null;
-      const sig = JSON.stringify(['setup', tv?.id, tv?.name, tv?.night.themes, session.tvs.length]);
-      if (!force && phaseSig === sig) return;
-      phaseSig = sig;
-      root.replaceChildren(setupPage(tv, people));
-      return;
-    }
-    const sig = JSON.stringify([tv.night, mayHost(tv), tv.name]);
-    if (!force && sig === phaseSig) return;
-    phaseSig = sig;
-    root.replaceChildren(livePage(tv));
-    tickCountdown();
-  };
+function apply(nv: NightView) {
+  if (latest && nv.v < latest.v && nv.phase === latest.phase) return;
+  latest = nv;
+  viewError = null;
+  clock.ends = nv.countdown && !nv.paused ? performance.now() + nv.countdown.leftMs : null;
+  clock.ms = nv.countdown?.ms ?? 0;
+  const d = nv.me?.dropped ?? [];
+  const sig = d.map((f) => f.id).join(',');
+  if (sig && sig !== droppedSig) toast(d.length === 1 ? `The new settings took “${d[0]!.title}” out of your picks. Pick another film.` : `The new settings took ${d.length} films out of your picks. Pick again.`);
+  droppedSig = sig;
+  for (const fn of [...viewSubs]) fn();
+}
 
-  const tickCountdown = () => {
-    const c = root.querySelector<HTMLElement>('[data-ends]');
-    if (c) c.textContent = mmss(Date.parse(c.dataset.ends!) - Date.now());
-  };
+export async function askView() {
+  const r = await request({ type: 'night2.view' });
+  const d = r.ok ? (r.data as NightView | { view?: NightView } | undefined) : undefined;
+  if (d && 'phase' in d) apply(d);
+  else if (d && 'view' in d && d.view) apply(d.view);
+  else if (!r.ok && r.code !== 'disconnected' && !latest) {
+    viewError = nightError(r.code, r.error);
+    for (const fn of [...viewSubs]) fn();
+  }
+}
 
-  const off = onMessage((m) => {
-    if (m.type === 'hello') void loadPeople();
-    if (m.type === 'tv' || m.type === 'tvs' || m.type === 'hello' || m.type === 'status') render();
+function startOnce() {
+  if (started) return;
+  started = true;
+  onMessage((m) => {
+    if (m.type === 'night2') apply(m.view);
+    if (m.type === 'hello') void askView();
   });
-  const timer = window.setInterval(tickCountdown, 250);
-  render(true);
-  void loadPeople();
+  // Presence: every 15 s while the app is open and this viewer has a seat (a trailer here doesn't count as away).
+  window.setInterval(() => {
+    if (latest?.me && latest.phase !== 'idle' && document.visibilityState === 'visible') void request({ type: 'night2.heartbeat' });
+  }, 15_000);
+}
+
+/** Send a night command; returns a friendly error line or null. */
+export async function nightSend(msg: { type: string; [k: string]: unknown }): Promise<string | null> {
+  const r = await request(msg);
+  if (r.ok) {
+    const d = r.data as { view?: NightView } | NightView | undefined;
+    if (d && 'phase' in d) apply(d);
+    else if (d && 'view' in d && d.view) apply(d.view);
+    return null;
+  }
+  return nightError(r.code, r.error);
+}
+
+/** "End" asks for a second tap within 4 s. */
+export function twoTap(b: HTMLButtonElement, then: () => void) {
+  if (b.dataset.armed) {
+    delete b.dataset.armed;
+    b.textContent = b.dataset.label ?? 'End';
+    then();
+    return;
+  }
+  b.dataset.label = b.textContent ?? '';
+  b.dataset.armed = '1';
+  b.textContent = 'Tap again to end the night';
+  window.setTimeout(() => {
+    if (!b.dataset.armed) return;
+    delete b.dataset.armed;
+    b.textContent = b.dataset.label ?? 'End';
+  }, 4000);
+}
+
+/** innerHTML only when it changed (keeps focus, scroll and running animations elsewhere). */
+export function patch(e: HTMLElement | null, html: string) {
+  if (!e) return;
+  const k = e as HTMLElement & { _h?: string };
+  if (k._h === html) return;
+  k._h = html;
+  e.innerHTML = html;
+}
+
+/** Live countdown text: [data-cd="Results in {n}"] (+ data-wait shown while the count hasn't started). */
+function tick(root: ParentNode) {
+  for (const c of root.querySelectorAll<HTMLElement>('[data-cd]')) {
+    const n = clock.ends === null ? null : countdownSecs(clock.ends, clock.ms);
+    const t = n === null ? (c.dataset.wait ?? '') : c.dataset.cd!.replace('{n}', String(n));
+    if (c.textContent !== t) c.textContent = t;
+  }
+}
+
+// ---------- the view ----------
+
+export function nightView(r: Route): View {
+  startOnce();
+  const root = el('div', 'nightv');
+  let sub = r.arg;
+  let screen: Screen | null = null;
+
+  const kindOf = (nv: NightView | null): string => {
+    if (!nv) return 'loading';
+    switch (nv.phase) {
+      case 'idle':
+        return 'idle';
+      case 'lobby':
+        return sub === 'pick' && nv.me ? 'browse' : 'lobby';
+      case 'bracket':
+        return 'bracket';
+      case 'champion':
+        return 'champion';
+      default:
+        return 'match';
+    }
+  };
+  const make = (kind: string): Screen => {
+    switch (kind) {
+      case 'idle':
+        return idleScreen();
+      case 'lobby':
+        return lobbyScreen();
+      case 'browse':
+        return browserScreen();
+      case 'bracket':
+        return bracketScreen();
+      case 'match':
+        return matchScreen();
+      case 'champion':
+        return championScreen();
+      default:
+        return { kind, el: el('div', 'state', `<p>${esc(viewError ?? 'Loading the movie night…')}</p>`), update() {} };
+    }
+  };
+  const show = () => {
+    if (sub === 'pick' && latest && (latest.phase !== 'lobby' || !latest.me)) {
+      sub = '';
+      go(href('night'), true);
+    }
+    const kind = kindOf(latest);
+    if (!screen || screen.kind !== kind || (kind === 'loading' && viewError)) {
+      screen?.dispose?.();
+      screen = make(kind);
+      root.replaceChildren(screen.el);
+      if (kind !== 'loading') window.scrollTo({ top: 0 });
+    }
+    if (latest) screen.update(latest);
+    tick(root);
+  };
+
+  viewSubs.add(show);
+  const timer = window.setInterval(() => tick(root), 200);
+  show();
+  void askView();
   return {
     el: root,
     title: 'Movie night',
     nav: 'night',
+    update(nr) {
+      if (nr.name !== 'night') return false;
+      sub = nr.arg;
+      show();
+      return true;
+    },
     dispose() {
-      off();
+      viewSubs.delete(show);
       clearInterval(timer);
+      screen?.dispose?.();
+      document.querySelector('.mn-scrim')?.remove();
     },
   };
 }
 
-// ---------- setup ----------
+// ---------- idle: open a lobby ----------
 
-function setupPage(tv: TvState | null, people: { name: string; note: string; id: string }[] | null): HTMLElement {
-  const page = el('div', 'nset');
-  const themes = tv?.night.themes ?? [];
-  const tvName = tv?.name ?? session.tvs.find((t) => t.id === session.tvId)?.name ?? null;
-  page.innerHTML = `
-    <div class="ncard">
-      <span class="kick gold">THE BRACKET GAME</span>
-      <p>Everyone secretly picks films on their phone, they face off head to head, and the last one standing plays.</p>
-    </div>
-    <section class="nsec"><h2 class="kick">THEME</h2><div class="nthemes" data-p="themes"></div></section>
-    <div class="nbox">
-      <div class="nrow"><span>Films per player</span><span class="stepper">
-        <button type="button" class="sbtn" data-act="fewer" aria-label="Fewer">−</button><span class="sval" data-p="picks" aria-live="polite"></span><button type="button" class="sbtn" data-act="more" aria-label="More">+</button>
-      </span></div>
-      <button type="button" class="nrow nopt" data-act="rating" aria-haspopup="menu"><span>Max age rating</span><span class="nval" data-p="rating"></span></button>
-      <button type="button" class="nrow nopt" data-act="length" aria-haspopup="menu"><span>Max length</span><span class="nval" data-p="length"></span></button>
-      <div class="nrow nopt"><span>Unwatched only</span><span data-p="unwatched"></span></div>
-    </div>
-    <div class="nbox">
-      <h2 class="kick nbox-h">WHO’S HOME · JOIN FROM THEIR OWN PHONE</h2>
-      <div data-p="people"></div>
-    </div>
-    <p class="quiet" data-p="msg" role="status"></p>
-    <button type="button" class="btn big gold" data-act="start" ${tv ? '' : 'disabled'}>${esc(tvName ? `Open the lobby on ${tvName}` : 'No Jamfin TV found')}</button>
-    <p class="note">Each person taps Join in their own Jamfin panel: name and colour come from their Home Assistant account, no QR scan. Guests can still scan the code on the TV.</p>`;
-  const $ = (k: string) => page.querySelector<HTMLElement>(`[data-p=${k}]`)!;
+const nameField = (id: string) => `<label class="sr" for="${id}">Your name</label><input id="${id}" class="mn-input" data-p="name" type="text" maxlength="20" autocomplete="nickname" value="${esc((session.user?.name ?? '').slice(0, 20))}" placeholder="Your name">`;
 
-  const renderThemes = () => {
-    const opts: (string | null)[] = [null, ...(themes.length ? themes : PRESETS)];
-    if (themes.length && setup.theme && !themes.includes(setup.theme)) setup.theme = null;
-    $('themes').innerHTML =
-      opts.map((t) => `<button type="button" class="chipbtn" data-theme-pick="${esc(t ?? '')}" aria-pressed="${t === setup.theme && !setup.free}">${esc(t ?? 'Anything')}</button>`).join('') +
-      (themes.length ? '' : `<label class="sbox ntext"><span class="sr">Or type a theme</span><input type="text" maxlength="80" placeholder="Or type a theme" data-p="free" value="${esc(setup.free)}"></label>`);
-  };
-  const renderOpts = () => {
-    $('picks').textContent = String(setup.picks);
-    page.querySelector<HTMLButtonElement>('[data-act=fewer]')!.disabled = setup.picks <= 1;
-    page.querySelector<HTMLButtonElement>('[data-act=more]')!.disabled = setup.picks >= 5;
-    $('rating').textContent = setup.rating === 'any' ? 'ANY' : setup.rating;
-    $('length').textContent = LENGTHS.find((l) => l[0] === setup.minutes)?.[2] ?? 'ANY';
-    $('unwatched').innerHTML = switchHtml(setup.unwatched, 'Unwatched only', 'data-act="unwatched"');
-  };
-  const you = session.user;
-  const list = people ?? (you ? [{ id: you.id, name: you.name, note: 'You · host' }] : []);
-  $('people').innerHTML = list.map((p) => `<div class="person-row"><i class="av" style="background:${avatarColour(p.id)}" aria-hidden="true">${initial(p.name)}</i><span class="pr-name">${esc(p.name)}</span><span class="pr-note">${esc(p.note)}</span></div>`).join('');
-  renderThemes();
-  renderOpts();
-
-  page.addEventListener('input', (e) => {
-    const i = e.target as HTMLInputElement;
-    if (i.dataset.p === 'free') {
-      setup.free = i.value;
-      for (const b of page.querySelectorAll('[data-theme-pick]')) b.setAttribute('aria-pressed', String(!setup.free.trim() && (b as HTMLElement).dataset.themePick === (setup.theme ?? '')));
-    }
-  });
-  page.addEventListener('click', (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-act],[data-theme-pick]');
-    if (!b) return;
-    if (b.dataset.themePick !== undefined) {
-      setup.theme = b.dataset.themePick || null;
-      setup.free = '';
-      renderThemes();
-      return;
-    }
-    switch (b.dataset.act) {
-      case 'fewer':
-        setup.picks = Math.max(1, setup.picks - 1);
-        return renderOpts();
-      case 'more':
-        setup.picks = Math.min(5, setup.picks + 1);
-        return renderOpts();
-      case 'unwatched':
-        setup.unwatched = !setup.unwatched;
-        return renderOpts();
-      case 'rating':
-        return menu(b, [{ title: 'MAX AGE RATING', options: RATINGS.map((r) => ({ label: r === 'any' ? 'Any' : r, value: r, on: r === setup.rating })) }], (v) => {
-          setup.rating = v;
-          renderOpts();
-        });
-      case 'length':
-        return menu(b, [{ title: 'MAX LENGTH', options: LENGTHS.map(([m, l]) => ({ label: l, value: String(m), on: m === setup.minutes })) }], (v) => {
-          setup.minutes = Number(v);
-          renderOpts();
-        });
-      case 'start':
-        return void start(b);
-    }
-  });
-
-  const start = async (b: HTMLButtonElement) => {
-    const tvNow = session.tv;
-    if (!tvNow) return;
-    const free = setup.free.trim();
-    b.disabled = true;
-    // Starting a night may power the TV on and open Jamfin first: wait as long as for a play.
-    const r = await request({
-      type: 'night.start',
-      theme: free || setup.theme,
-      picksPerPlayer: setup.picks,
-      maxRating: setup.rating === 'any' ? null : setup.rating,
-      maxMinutes: setup.minutes || null,
-      unwatchedOnly: setup.unwatched,
-    }, 70_000);
-    b.disabled = false;
-    if (r.ok) hostedHere = tvNow.id;
-    else quiet($('msg'), nightError(r.code, r.error));
-  };
-  return page;
+async function join(page: HTMLElement, b: HTMLButtonElement) {
+  const name = page.querySelector<HTMLInputElement>('[data-p=name]')?.value.trim() ?? '';
+  if (!name) return quiet(page.querySelector('[data-p=msg]')!, NIGHT_MESSAGES.name!);
+  b.disabled = true;
+  const err = await nightSend({ type: 'night2.join', name });
+  b.disabled = false;
+  if (err) quiet(page.querySelector('[data-p=msg]')!, err);
 }
 
-// ---------- live ----------
-
-const PHASE_TITLE: Record<string, string> = {
-  lobby: 'The lobby is open',
-  reveal: 'Revealing the films',
-  match: 'Head to head',
-  countdown: 'Head to head',
-  tie: 'It’s a tie',
-  bracket: 'The bracket',
-  champion: 'Tonight’s film',
-};
-
-function poster(f: NightFilm | null, w = 240): string {
-  const img = sized(f?.poster, w);
-  return img ? `<img src="${esc(img)}" alt="">` : `<span class="noart">${esc(f?.title ?? '?')}</span>`;
-}
-
-function playerRow(p: NightPlayer): string {
-  const done = p.of > 0 && p.picked >= p.of;
-  const prog = p.of ? `${done ? '✓ ' : ''}${p.picked}/${p.of}` : '';
-  const face = p.emoji ? esc(p.emoji) : initial(p.name);
-  return `<div class="person-row${p.away ? ' away' : ''}"><i class="av" style="background:${esc(p.colour ?? '#a29d8f')}" aria-hidden="true">${face}</i><span class="pr-name">${esc(p.name)}${p.host ? ' <span class="tag">HOST</span>' : ''}</span><span class="pr-note${done ? ' ok' : ''}">${esc(p.away ? 'away' : prog)}</span></div>`;
-}
-
-function livePage(tv: TvState): HTMLElement {
-  const n = tv.night;
-  const page = el('div', `nlive phase-${n.phase.replace(/[^a-z_]/g, '')}`);
-  const host = mayHost(tv);
-  const round = n.round ? [n.round.name ?? (n.round.number ? `Round ${n.round.number}` : ''), n.round.match && n.round.matches ? `match ${n.round.match} of ${n.round.matches}` : ''].filter(Boolean).join(' · ') : '';
-  const keys: [string, string][] = [];
-  let body = '';
-  const m = n.matchup;
-  switch (n.phase) {
-    case 'lobby': {
-      const ready = n.players.filter((p) => p.of > 0 && p.picked >= p.of).length;
-      body = `<p class="nlead">${n.players.length ? `${ready} of ${n.players.length} ready` : 'Waiting for players'}</p>
-        <div class="nbox">${n.players.map(playerRow).join('') || '<p class="lrow-empty">Nobody has joined yet.</p>'}</div>
-        ${n.joinable ? '<button type="button" class="btn big gold" data-act="join">Join on this phone</button>' : ''}
-        <p class="note">Pick your films on your phone. Guests can scan the code on the TV.</p>`;
-      keys.push(['reveal', 'Reveal'], ['end', 'End']);
-      break;
-    }
-    case 'champion': {
-      const c = n.champion;
-      const score = m && m.votesA !== null && m.votesB !== null ? (m.winner === 'b' ? `${m.votesB}–${m.votesA}` : `${m.votesA}–${m.votesB}`) : null;
-      body = `<div class="champ"><span class="art p23">${poster(c, 360)}</span>
-          <div class="champ-t"><span class="kick gold">CHAMPION</span><h2>${esc(c?.title ?? 'The winner')}</h2>
-          <p class="dim">${score ? `won the final ${esc(score)}` : 'won the final'}${m?.coinFlip ? ' on a coin flip' : ''}</p></div></div>
-          ${c?.id ? `<button type="button" class="btn big gold" data-act="play" data-play>Play it on the TV</button>` : ''}`;
-      keys.push(['end', 'End']);
-      break;
-    }
-    default: {
-      // reveal / match / countdown / tie / bracket (and anything newer): the matchup when there is one.
-      const side = (k: 'a' | 'b') => {
-        const f = m?.[k] ?? null;
-        const votes = k === 'a' ? m?.votesA : m?.votesB;
-        const win = m?.winner === k;
-        return `<div class="side${win ? ' win' : ''}" data-side="${k}"><span class="art p23">${poster(f)}</span>
-          <span class="ct">${esc(f?.title ?? '?')}</span>
-          <span class="cm">${votes !== null && votes !== undefined ? `${votes} VOTE${votes === 1 ? '' : 'S'}` : f?.year ? String(f.year) : ''}${win ? ' · WINNER' : ''}</span>
-          <button type="button" class="btn" data-act="trailer" data-side="${k}">Trailer</button></div>`;
-      };
-      const cd = n.countdown ? `<span class="cdown"><span class="kick">${esc((n.countdown.kind ?? 'vote') === 'vote' ? 'VOTING ENDS IN' : 'NEXT IN')}</span><span class="mono big" data-ends="${esc(n.countdown.endsAt)}"></span></span>` : '';
-      const tie = n.phase === 'tie' || m?.coinFlip ? `<p class="nlead gold">${n.phase === 'tie' ? 'Tie: a coin flip decides.' : 'Decided by a coin flip.'}</p>` : '';
-      body = `${m ? `<div class="vs">${side('a')}<span class="vs-x kick">VS</span>${side('b')}</div>` : '<p class="nlead">Getting the next match ready…</p>'}
-        ${cd}${tie}
-        ${m ? `<p class="dim voters">${m.voted.length ? `Voted: ${esc(m.voted.join(', '))}` : 'Nobody has voted yet.'}</p>` : ''}
-        ${n.phase === 'bracket' && n.players.length ? `<div class="nbox">${n.players.map(playerRow).join('')}</div>` : ''}`;
-      keys.push(['show_now', 'Show now'], ['revote', 'Revote']);
-      if (n.phase === 'tie') keys.push(['flip_now', 'Flip the coin']);
-      keys.push([n.autoAdvance === false ? 'resume' : 'pause', n.autoAdvance === false ? 'Resume' : 'Pause'], ['end', 'End']);
-    }
-  }
-  page.innerHTML = `<div class="ncard">
-      <span class="kick gold">MOVIE NIGHT · ${esc((n.theme ?? 'Anything').toUpperCase())}</span>
-      <h2>${esc(PHASE_TITLE[n.phase] ?? n.phase)}</h2>
-      ${round ? `<p class="dim">${esc(round)}</p>` : ''}
-    </div>
-    ${body}
-    ${host ? `<div class="hostkeys" data-testid="host-keys"><span class="kick">HOST</span><div class="hk">${keys.map(([c, l]) => `<button type="button" class="btn" data-control="${c}">${esc(l)}</button>`).join('')}</div></div>` : ''}
+function idleScreen(): Screen {
+  const page = el('div', 'mn-screen');
+  page.dataset.screen = 'idle';
+  page.innerHTML = `<div class="mn-head"><span class="kick ink">MOVIE NIGHT</span><h2>The bracket game</h2>
+      <p class="sub">Everyone picks films in secret, they face off two at a time, and the last one standing is tonight’s film.</p></div>
+    <div class="mn-box"><div class="mn-join">${nameField('mn-name0')}
+      <button type="button" class="btn big gold" data-act="open">Open the lobby</button>
+      <p class="mn-why">You’ll be the host. Others join from their own Jamfin panel. The TV stays as it is until the end.</p></div></div>
     <p class="quiet" data-p="msg" role="status"></p>`;
-  const msg = page.querySelector<HTMLElement>('[data-p=msg]')!;
-
-  page.addEventListener('click', async (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-act],[data-control]');
-    if (!b) return;
-    if (b.dataset.control) {
-      b.disabled = true;
-      const r = await request({ type: 'night.control', command: b.dataset.control as 'end' });
-      b.disabled = false;
-      if (!r.ok) quiet(msg, nightError(r.code, r.error));
-      return;
-    }
-    switch (b.dataset.act) {
-      case 'trailer': {
-        const r = await request({ type: 'night.trailer', side: b.dataset.side as 'a' | 'b' });
-        quiet(msg, r.ok ? 'The trailer plays on the TV.' : nightError(r.code, r.error), r.ok ? 'ok' : 'err');
-        return;
-      }
-      case 'join':
-        return void join(msg);
-      case 'play': {
-        const id = tv.night.champion?.id;
-        if (!id) return;
-        const o = await playOnTv(id, { button: b });
-        quiet(msg, o.ok ? (o.note ? `Playing on the TV. ${o.note}` : 'Playing on the TV.') : o.busy ? null : o.message, o.ok ? 'ok' : 'err');
-        return;
-      }
-    }
+  page.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-act=open]');
+    if (b) void join(page, b);
   });
-  return page;
+  return { kind: 'idle', el: page, update() {} };
 }
 
-/**
- * Join from this phone: the tab opens inside the tap (pop-up blockers), then goes to the join URL once the server
- * answers. The URL is only handed to the new tab: never written into the page or kept.
- */
-async function join(msg: HTMLElement) {
-  const w = window.open('', '_blank');
-  const r = await request({ type: 'night.join' });
-  if (!r.ok) {
-    w?.close();
-    quiet(msg, nightError(r.code, r.error));
-    return;
-  }
-  if (!w) {
-    quiet(msg, 'Your browser blocked the new tab. Allow pop-ups for this page and tap Join again.');
-    return;
-  }
-  w.opener = null;
-  w.location.href = (r.data as NightJoin).joinUrl;
-  quiet(msg, 'The join page opened in a new tab.', 'ok');
+// ---------- lobby ----------
+
+const LADDER: (NightMaxRating | null)[] = ['G', 'PG', 'PG-13', 'R', null];
+const LENGTHS: [number | null, string][] = [
+  [null, 'Any'],
+  [90, 'Up to 1 h 30'],
+  [120, 'Up to 2 h'],
+  [150, 'Up to 2 h 30'],
+  [180, 'Up to 3 h'],
+];
+const lengthLabel = (m: number | null) => LENGTHS.find((l) => l[0] === m)?.[1] ?? `Up to ${m} min`;
+
+function lobbyScreen(): Screen {
+  const page = el('div', 'mn-screen');
+  page.dataset.screen = 'lobby';
+  page.innerHTML = `<div class="mn-head" data-s="head"></div>
+    <div class="mn-lobby">
+      <div><div data-s="mine"></div><div class="mn-box" data-s="settings"></div></div>
+      <div><div class="mn-box" data-s="players"></div><div class="mn-actions" data-s="host"></div></div>
+    </div>
+    <p class="quiet" data-p="msg" role="status"></p>`;
+  const $ = (k: string) => page.querySelector<HTMLElement>(`[data-s=${k}]`);
+  const msg = page.querySelector<HTMLElement>('[data-p=msg]')!;
+  let nv: NightView | null = null;
+  const run = async (m: { type: string; [k: string]: unknown }) => {
+    const err = await nightSend(m);
+    if (err) quiet(msg, err);
+  };
+
+  const update = (v: NightView) => {
+    nv = v;
+    const me = v.me;
+    const host = !!me?.host;
+    const f = v.filters;
+    patch($('head'), `<span class="kick ink">MOVIE NIGHT · LOBBY</span><h2>The lobby is open</h2>
+      <p class="sub">Pick ${v.picksEach === 1 ? '1 film' : `${v.picksEach} films`} each. Nobody sees the picks until the reveal.</p>`);
+    // own picks, or the join card
+    if (me) {
+      const n = me.picks.length;
+      const done = n >= v.picksEach;
+      patch($('mine'), `<div class="mn-box"><span class="kick">YOUR PICKS · ${n} OF ${v.picksEach}</span>
+        ${me.picks.map((p) => `<div class="mn-row"><span class="lab">${esc(p.title)}</span><span class="val">${esc(p.year ?? '')}</span></div>`).join('')}
+        <div class="mn-join"><a class="btn big ${done ? '' : 'gold'}" href="${href('night', 'pick')}" data-testid="night-pick">${done ? 'Change my picks' : n ? 'Pick more films' : 'Pick films'}</a></div></div>`);
+    } else {
+      const full = v.players.length >= v.maxPlayers;
+      patch($('mine'), `<div class="mn-box"><span class="kick">JOIN TONIGHT</span><div class="mn-join">
+        ${full ? '<p>The night is full.</p>' : `${nameField('mn-name1')}<button type="button" class="btn big gold" data-act="join">Join the night</button>`}</div></div>`);
+    }
+    // settings: buttons for the host, values for everyone else
+    const row = (act: string, label: string, val: string, hint = '') =>
+      host
+        ? `<button type="button" class="mn-row" data-act="${act}"${act === 'length' ? ' aria-haspopup="menu"' : act === 'theme' ? ' aria-haspopup="dialog"' : ''}><span class="lab">${label}${hint ? `<small>${hint}</small>` : ''}</span><span class="val">${esc(val)}</span></button>`
+        : `<div class="mn-row"><span class="lab">${label}</span><span class="val">${esc(val)}</span></div>`;
+    patch($('settings'), `<span class="kick">${host ? 'TONIGHT · YOU’RE THE HOST' : 'TONIGHT'}</span>
+      ${row('theme', 'Theme', themeName(v.theme), host ? 'Tap to change' : '')}
+      ${
+        host
+          ? `<div class="mn-row" style="border-bottom:0"><span class="lab">Max age rating</span></div>
+             <div class="mn-ladder" role="group" aria-label="Max age rating">${LADDER.map((r) => `<button type="button" data-rating="${r ?? ''}" aria-pressed="${f.maxRating === r}">${r ?? 'Any'}</button>`).join('')}</div>`
+          : row('', 'Max age rating', f.maxRating ?? 'Any')
+      }
+      ${host ? `<div class="mn-row"><span class="lab">Unwatched only</span>${switchHtml(f.unwatchedOnly, 'Unwatched only', 'data-act="unwatched"')}</div>` : row('', 'Unwatched only', f.unwatchedOnly ? 'Yes' : 'No')}
+      ${row('length', 'Max length', lengthLabel(f.maxMinutes))}
+      ${
+        host
+          ? `<div class="mn-row"><span class="lab">Picks per player</span><span class="stepper">
+              <button type="button" class="sbtn" data-act="fewer" aria-label="Fewer picks" ${v.picksEach <= 1 ? 'disabled' : ''}>−</button><span class="sval" aria-live="polite">${v.picksEach}</span><button type="button" class="sbtn" data-act="more" aria-label="More picks" ${v.picksEach >= 5 ? 'disabled' : ''}>+</button></span></div>`
+          : row('', 'Picks per player', String(v.picksEach))
+      }`);
+    const ready = v.players.filter((p) => p.ready).length;
+    patch($('players'), `<span class="kick">PLAYERS · ${v.players.length} OF ${v.maxPlayers}${v.players.length ? ` · ${ready} READY` : ''}</span>
+      ${v.players.map((p) => playerRow(p, v)).join('') || '<div class="mn-row"><span class="lab dim">Nobody has joined yet.</span></div>'}`);
+    patch($('host'), host
+      ? `<button type="button" class="btn big gold" data-act="start" ${v.canStart ? '' : 'disabled'}>Start the night</button>
+         <p class="mn-why" data-testid="start-why">${v.canStart ? 'Or wait: it starts by itself when everyone has all their picks.' : 'Start needs at least 2 different films picked. It also starts by itself when everyone has all their picks.'}</p>
+         <button type="button" class="btn" data-act="end">End the night</button>`
+      : me
+        ? '<p class="mn-why">The host starts the night. It also starts by itself when everyone has all their picks.</p>'
+        : '');
+  };
+
+  page.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act],button[data-rating]');
+    if (!b || !nv) return;
+    if (b.dataset.rating !== undefined) return void run({ type: 'night2.host.filters', filters: { maxRating: (b.dataset.rating || null) as NightMaxRating | null } });
+    const v = nv;
+    switch (b.dataset.act) {
+      case 'join':
+        return void join(page, b);
+      case 'theme':
+        return void themeSheet(v, run);
+      case 'unwatched':
+        return void run({ type: 'night2.host.filters', filters: { unwatchedOnly: !v.filters.unwatchedOnly } });
+      case 'length':
+        return menu(b, [{ title: 'MAX LENGTH', options: LENGTHS.map(([m, l]) => ({ label: l, value: String(m ?? ''), on: m === v.filters.maxMinutes })) }], (val) => {
+          void run({ type: 'night2.host.filters', filters: { maxMinutes: val ? Number(val) : null } });
+        });
+      case 'fewer':
+      case 'more':
+        return void run({ type: 'night2.host.picks', n: v.picksEach + (b.dataset.act === 'more' ? 1 : -1) });
+      case 'start':
+        return void run({ type: 'night2.host.start' });
+      case 'end':
+        return twoTap(b, () => void run({ type: 'night2.host.end' }));
+    }
+  });
+  return { kind: 'lobby', el: page, update };
+}
+
+async function themeSheet(nv: NightView, run: (m: { type: string; [k: string]: unknown }) => Promise<void>) {
+  const r = await request({ type: 'night2.themes' });
+  const themes = r.ok ? (r.data as NightThemesReply).themes : [];
+  const list = themes.some((t) => t.kind === 'any') ? themes : [{ id: 'any', name: 'Anything', kind: 'any' as const, group: null }, ...themes];
+  sheet(
+    'THEME',
+    list.map((t) => ({ value: t.id, label: themeName(t), on: t.id === nv.theme.id, note: t.kind === 'genre' ? 'GENRE' : t.kind === 'category' ? (t.group ?? '').toUpperCase() : '' })),
+    (id) => void run({ type: 'night2.host.theme', themeId: id }),
+  );
 }

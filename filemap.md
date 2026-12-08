@@ -131,9 +131,15 @@ web/ — Vite + TS, no framework (base './' for ingress)
   src/views/tv.ts — #/tv On the TV remote: header, readout (extrapolated), chapter-tick scrubber (seek on release),
                    transport, Skip <segment>, bias block (only when available), Chapters / Audio / Subtitles lists,
                    Stop (inline confirm for someone else's playback); idle card; phone = one screen (list scrolls inside) unless too short
-  src/views/night.ts — #/night movie night (gold): setup → night.start; live phases (lobby / reveal / match /
-                       countdown / tie / bracket / champion), host keys (admins / host), join → new tab (URL never
-                       in the page), champion → tv.play
+  src/views/night.ts — #/night movie night in the add-on (night2.*; the TV is never driven during the game): the
+                       latest NightView + heartbeat at module level, screen by phase (idle → open the lobby; lobby:
+                       theme sheet, host filters, players with pick dots, Start / End, join with the HA name),
+                       countdown clock, patch(), twoTap(); #/night/pick = the film browser
+  src/night.css — movie night screens (gold fills, --mn-ink text, reveal flip + coin flip, reduced-motion fallbacks)
+  src/night/parts.ts — shared: error texts, poster art, player rows, bracket, theme sheet, toast, countdown secs
+  src/night/browser.ts — #/night/pick film browser: night2.films grid + search, Pick / Picked, picks tray chips
+  src/night/game.ts — bracket (picks flip over, then the bracket), match (votes, Results in, result, tie + coin
+                      flip, host strip Show now / Flip now / End), champion (path, Play on the TV, New night)
   src/views/accounts.ts — #/accounts status card, link via the TV (account.progress pushes + countdown), code and
                           password fallbacks (password field cleared), unlink with confirmation, admin list + guest,
                           theme setting
@@ -190,8 +196,10 @@ test/ui/ — Playwright UI tests (run: pw-node --test --test-concurrency=1 test/
   library.test.mjs — shell, home, browser (tabs/sort/filters/A–Z/paging/URL), detail, busy alert, trailer 206,
                      overflow 360/390/411/1280, text ≥ 12 px / targets ≥ 44 px, day / night
   remote.test.mjs — On the TV (transport, scrubber seek, chapters/audio/subs, skip, bias, stop/idle), desktop rail,
-                    movie night (setup fields, join tab without the URL in the page, phases, host keys, champion
-                    play), layout rules for the B screens, 360×720 fit
+                    layout rules for the B screens, 360×720 fit
+  night.test.mjs — movie night: happy path against an in-test NightView fixture (websocket routed; tie + coin,
+                   theme change toast, 1280 / day), join with the HA name, a whole night on the real engine
+                   (two players, auto start, coin flip, champion → Play on the TV); layout rules per screen
   fixes.test.mjs — 0.1.4 fixes: remote taps, readout / chapter keys, slow play "Starting on", busy alert lifetime +
                    single force, film page while the TV plays it, notes vs error lines (1.3 + guest stack), strip copy
                    (can_launch), titles, contrast, rail column, A–Z width, chip fade

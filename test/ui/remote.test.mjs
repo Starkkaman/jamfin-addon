@@ -1,9 +1,9 @@
-// UI tests, web app part B (1/2): the On the TV remote, the desktop TV rail, movie night (setup + live phases),
-// layout rules for these screens. The dev stack with the bias light (FAKE_HA_BIAS=1); the fake TV plays as Ada.
+// UI tests, web app part B (1/2): the On the TV remote, the desktop TV rail, layout rules for these screens (movie
+// night's own tests: night.test.mjs). The dev stack with the bias light (FAKE_HA_BIAS=1); the fake TV plays as Ada.
 // The fake HA's test control (stack.fakeHa) patches entities to reach states the simulation doesn't (segments,
-// tie / bracket phases, bias unavailable).
+// bias unavailable).
 // Run: pw-node --test --test-concurrency=1 test/ui/
-/* global document, getComputedStyle, innerWidth, innerHeight, localStorage, location, sessionStorage, window */
+/* global document, getComputedStyle, innerWidth, innerHeight, location */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
@@ -15,8 +15,6 @@ let stack, browser;
 const PHONE = { width: 390, height: 844 };
 const DESKTOP = { width: 1280, height: 800 };
 const MP = 'media_player.demo_tv';
-const NIGHT = 'sensor.demo_tv_movie_night';
-const JOIN_URL = 'http://demo-tv.invalid:8097/join/DEMO42';
 const BIAS = (o) => ({ bias: { available: true, on: false, mode: 'picture', modes: ['picture', 'film', 'warm'], brightness: 60, ...o } });
 const PLAYING = { media_title: 'The Lantern Keeper', media_content_id: md5('film:The Lantern Keeper'), media_duration: 6240, media_position: 2520, kind: 'film' };
 
@@ -191,90 +189,6 @@ describe('desktop TV rail', () => {
     await stack.command('ada', { type: 'tv.resume' });
     assert.deepEqual(errors, []);
     await close();
-  });
-});
-
-describe('movie night', () => {
-  test('setup sends night.start with the fields; the lobby renders with the host', async () => {
-    const { page, sent, close } = await open('ada', '#/night');
-    await page.locator('[data-theme-pick="Clockwork classics"]').click();
-    await page.locator('#view [data-act=more]').click();
-    await page.locator('#view [data-act=more]').click();
-    assert.equal(await text(page, '[data-p=picks]'), '4');
-    await page.locator('#view [data-act=rating]').click();
-    await page.locator('.menu [data-value="PG-13"]').click();
-    await page.locator('#view [data-act=length]').click();
-    await page.locator('.menu [data-value="120"]').click();
-    await page.locator('#view [data-act=unwatched]').click();
-    assert.match(await text(page, '.person-row'), /Ada.*You · host/);
-    await page.locator('#view [data-act=start]', { hasText: 'Open the lobby on Demo TV' }).click();
-    const m = await sentOf(page, sent, 'night.start');
-    assert.deepEqual({ ...m, id: undefined }, { type: 'night.start', id: undefined, theme: 'Clockwork classics', picksPerPlayer: 4, maxRating: 'PG-13', maxMinutes: 120, unwatchedOnly: true });
-    await page.locator('.ncard h2', { hasText: 'The lobby is open' }).waitFor();
-    assert.match(await text(page, '.nlive .person-row'), /Ada\s*HOST/);
-    await page.locator('[data-testid=host-keys]').waitFor();
-    await close();
-  });
-
-  test('join opens the join URL in a new tab; the URL never appears in the page', async () => {
-    const { ctx, page, close } = await open('bram', '#/night');
-    await ctx.route('http://demo-tv.invalid:8097/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>join</p>' }));
-    await page.locator('#view [data-act=join]').waitFor();
-    assert.equal(await page.locator('[data-testid=host-keys]').count(), 0, 'no host keys for a non-admin guest player');
-    const [popup] = await Promise.all([ctx.waitForEvent('page'), page.locator('#view [data-act=join]').click()]);
-    await popup.waitForURL(JOIN_URL);
-    await page.locator('.nlive .quiet', { hasText: 'new tab' }).waitFor();
-    const leaked = await page.evaluate((u) => {
-      const all = document.documentElement.outerHTML + JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage });
-      return all.includes(u) || all.includes('DEMO42');
-    }, JOIN_URL);
-    assert.equal(leaked, false);
-    assert.equal(await popup.evaluate(() => window.opener), null);
-    await close();
-  });
-
-  test('phases render as the night advances; host keys; trailer; champion → Play it on the TV', async () => {
-    const host = await open('ada', '#/night');
-    const guest = await open('bram', '#/night');
-    const { page, sent } = host;
-    await page.locator('[data-control=reveal]').click();
-    await page.locator('.ncard h2', { hasText: 'Revealing the films' }).waitFor();
-    await page.locator('[data-control=show_now]').click();
-    await page.locator('.ncard h2', { hasText: 'Head to head' }).waitFor();
-    assert.equal(await page.locator('.vs .side').count(), 2);
-    assert.match(await text(page, '[data-ends]'), /^0:[0-3]\d$/);
-    await page.locator('.side[data-side=b] [data-act=trailer]').click();
-    assert.equal((await sentOf(page, sent, 'night.trailer')).side, 'b');
-    await page.locator('.nlive .quiet', { hasText: 'trailer' }).waitFor();
-    // Bram (not host, not admin) sees the match but no host keys.
-    await guest.page.locator('.ncard h2', { hasText: 'Head to head' }).waitFor();
-    assert.equal(await guest.page.locator('[data-testid=host-keys]').count(), 0);
-    // A non-host night.control is refused by the server too.
-    const r = await stack.command('bram', { type: 'night.control', command: 'end' });
-    assert.equal(r.code, 'forbidden');
-    // Pause / Resume follows auto_advance.
-    await page.locator('[data-control=pause]').click();
-    await page.locator('[data-control=resume]').waitFor();
-    await page.locator('[data-control=resume]').click();
-    await page.locator('[data-control=pause]').waitFor();
-    // Tie (patched): the coin.
-    await stack.fakeHa({ op: 'patch', entity_id: NIGHT, state: 'tie' });
-    await page.locator('.ncard h2', { hasText: 'It’s a tie' }).waitFor();
-    await page.locator('[data-control=flip_now]').click();
-    await page.locator('.ncard h2', { hasText: 'Tonight’s film' }).waitFor();
-    assert.match(await text(page, '.champ-t'), /won the final 1–0 on a coin flip/);
-    await page.locator('#view [data-act=play]', { hasText: 'Play it on the TV' }).click();
-    const play = await sentOf(page, sent, 'tv.play');
-    assert.equal(play.itemId, md5('film:The Lantern Keeper'));
-    await page.locator('.nlive .quiet', { hasText: 'Playing on the TV' }).waitFor();
-    // Bracket (patched) renders too.
-    await stack.fakeHa({ op: 'patch', entity_id: NIGHT, state: 'bracket', attributes: { round_name: 'Semi-final' } });
-    await page.locator('.ncard h2', { hasText: 'The bracket' }).waitFor();
-    await page.locator('[data-control=end]').click();
-    await page.locator('#view [data-act=start]').waitFor();
-    await guest.page.locator('#view [data-act=start]').waitFor();
-    await host.close();
-    await guest.close();
   });
 });
 
