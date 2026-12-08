@@ -34,6 +34,9 @@ export interface Features {
 // TV remote + movie night (task 3): the `tv` message's state, command messages and results.
 import type { BusyResult, TvClientMessage, TvState } from './tv-protocol.js';
 export type * from './tv-protocol.js';
+// Movie night in the add-on (night2.*): engine-owned game, per-viewer views.
+import type { NightClientMessage, NightServerMessage } from './night/protocol.js';
+export type * from './night/protocol.js';
 
 export type ServerMessage =
   | { type: 'hello'; version: string; user: HelloUser; tvs: TvSummary[]; tvId: string | null; features: Features }
@@ -42,11 +45,13 @@ export type ServerMessage =
   | { type: 'result'; id: number | string; ok: true; data?: unknown }
   | { type: 'result'; id: number | string; ok: false; code: string; error: string }
   | AccountProgressMessage
+  | NightServerMessage
   | BusyResult;
 
 export type ClientMessage =
   | { type: 'tv.select'; id?: number | string; tvId: string }
   | TvClientMessage
+  | NightClientMessage
   | { type: string; id?: number | string; [k: string]: unknown };
 
 // --- Accounts (task 4) ---------------------------------------------------------------------------------------------
